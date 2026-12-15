@@ -1,0 +1,212 @@
+@import "tailwindcss";
+
+@layer base {
+  html,
+  body,
+  #root {
+    width: 100%;
+    height: 100%;
+    margin: 0;
+    padding: 0;
+    overflow: hidden;
+    overscroll-behavior: none;
+    font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans Thai", sans-serif;
+  }
+}
+
+/* Sharp Retro Stardew Valley Timber & Parchment UI */
+.sdv-wood {
+  background: linear-gradient(180deg, #744122 0%, #582e15 100%);
+  border: 3px solid #3a1c0a;
+  box-shadow:
+    inset 0 2px 0 #c98a4b,
+    inset 0 -3px 0 #3f1f0c,
+    0 4px 0 rgba(20, 10, 4, 0.55);
+}
+
+.sdv-parchment {
+  background: linear-gradient(180deg, #faeccb 0%, #efcf95 100%);
+  border: 3px solid #3a1c0a;
+  box-shadow:
+    inset 0 2px 0 #fff9ea,
+    inset 0 -3px 0 #cfa76a,
+    0 6px 0 rgba(20, 10, 4, 0.55);
+  color: #3b1e0a;
+}
+
+.sdv-card {
+  background: #fff4d8;
+  border: 2px solid #7d4723;
+  box-shadow: inset 0 2px 0 #ffffff, 0 2px 0 #582e15;
+  color: #3b1e0a;
+}
+
+.sdv-btn {
+  border: 2px solid #3a1c0a;
+  box-shadow: inset 0 2px 0 rgba(255, 255, 255, 0.45), 0 3px 0 #2b1306;
+  transition: transform 0.06s ease, filter 0.1s ease, box-shadow 0.06s ease;
+}
+
+.sdv-btn:active:not(:disabled) {
+  transform: translateY(2px);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.35), 0 1px 0 #2b1306;
+}
+
+.sdv-btn-gold {
+  background: linear-gradient(180deg, #ffd966 0%, #eba01f 100%);
+  color: #3b1e0a;
+}
+
+.sdv-btn-green {
+  background: linear-gradient(180deg, #62d67c 0%, #2d9e4f 100%);
+  color: #0b2914;
+}
+
+.sdv-btn-wood {
+  background: linear-gradient(180deg, #985d35 0%, #6d3d1f 100%);
+  color: #fff6df;
+}
+
+@keyframes pulseRing {
+  0% {
+    transform: scale(0.95);
+    opacity: 0.9;
+  }
+  100% {
+    transform: scale(1.25);
+    opacity: 0;
+  }
+}
+
+@keyframes catchPopIn {
+  0% {
+    transform: scale(0.28) translateY(34px);
+    opacity: 0;
+  }
+  65% {
+    transform: scale(1.08) translateY(-6px);
+    opacity: 1;
+  }
+  100% {
+    transform: scale(1) translateY(0);
+    opacity: 1;
+  }
+}
+
+@keyframes floatFish {
+  0%, 100% {
+    transform: translateY(0px) rotate(-1.5deg);
+  }
+  50% {
+    transform: translateY(-10px) rotate(1.5deg);
+  }
+}
+
+@keyframes spinSlow {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes spinReverse {
+  from {
+    transform: rotate(360deg);
+  }
+  to {
+    transform: rotate(0deg);
+  }
+}
+
+@keyframes shockwaveRing {
+  0% {
+    transform: scale(0.25);
+    opacity: 0.95;
+  }
+  100% {
+    transform: scale(2.4);
+    opacity: 0;
+  }
+}
+
+@keyframes flashFade {
+  0% {
+    opacity: 0.78;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+
+@keyframes sparkleRise {
+  0% {
+    transform: translateY(20px) scale(0.4) rotate(0deg);
+    opacity: 0;
+  }
+  25% {
+    opacity: 1;
+  }
+  100% {
+    transform: translateY(-140px) scale(1.1) rotate(180deg);
+    opacity: 0;
+  }
+}
+
+@keyframes epicShake {
+  0%, 100% {
+    transform: translate(0, 0);
+  }
+  15% {
+    transform: translate(-6px, 4px);
+  }
+  30% {
+    transform: translate(6px, -4px);
+  }
+  45% {
+    transform: translate(-5px, -3px);
+  }
+  60% {
+    transform: translate(4px, 3px);
+  }
+  75% {
+    transform: translate(-2px, 1px);
+  }
+}
+
+.animate-pulse-ring {
+  animation: pulseRing 0.8s ease-out infinite;
+}
+
+.animate-catch-pop {
+  animation: catchPopIn 0.48s cubic-bezier(0.22, 1.35, 0.36, 1) forwards;
+}
+
+.animate-float-fish {
+  animation: floatFish 2.8s ease-in-out infinite;
+}
+
+.animate-spin-slow {
+  animation: spinSlow 14s linear infinite;
+}
+
+.animate-spin-reverse {
+  animation: spinReverse 10s linear infinite;
+}
+
+.animate-shockwave {
+  animation: shockwaveRing 1.1s ease-out forwards;
+}
+
+.animate-flash-fade {
+  animation: flashFade 0.65s ease-out forwards;
+}
+
+.animate-sparkle-rise {
+  animation: sparkleRise 2.2s ease-out infinite;
+}
+
+.animate-epic-shake {
+  animation: epicShake 0.45s ease-out;
+}
