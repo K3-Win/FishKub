@@ -1,21 +1,29 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import {
   AlertTriangle,
-  Anchor,
   ArrowUp,
   Backpack,
   BookOpen,
   Coins,
+  Fish,
+  Play,
   RotateCcw,
   Sparkles,
+  Square,
   Volume2,
   VolumeX,
   Wallet,
   Waves,
 } from 'lucide-react'
-import { shortenAddress } from '../web3/config'
 import { BAITS } from '../data/baits'
-import { FISH_BY_ID, FISH_SPECIES, getTierDisplayLabel, TIER_SPECS } from '../data/fish'
+import { DEPTH_BALANCE, REEL_BALANCE, RNG_LOOP_BALANCE } from '../data/balance'
+import {
+  FISH_BY_ID,
+  FISH_SPECIES,
+  getTierBadgeClasses,
+  getTierDisplayLabel,
+  TIER_SPECS,
+} from '../data/fish'
 import { getRodTierInfo, getUpgradeValue } from '../data/upgrades'
 import {
   findLandmarkAtWorldX,
@@ -32,15 +40,26 @@ import {
   type ShopModalId,
 } from '../data/world'
 import { ZONES } from '../data/zones'
-import { getDepthLevel, rollFish } from '../engine/rng'
+import {
+  computeDepthLuckMultiplier,
+  computeEffectiveRollSpeed,
+  computeMaxDepthFromLuck,
+  computeTotalLuck,
+  formatOdds,
+  getDepthZoneLabel,
+  rollFishRng,
+} from '../engine/rng'
+import { preloadSpeciesSkin, preloadZoneSkins } from '../engine/skinPreloader'
 import { sound } from '../engine/sound'
 import type {
   BaitId,
   CaughtFish,
+  FishpediaEntry,
   FishingPhase,
   RodUpgrades,
   ZoneId,
 } from '../types/game'
+import { shortenAddress } from '../web3/config'
 import { WorldCanvas, type FerryAnimationState } from './WorldCanvas'
 
 interface GameWorldStageProps {
@@ -50,13 +69,19 @@ interface GameWorldStageProps {
   baitCount: number
   bagCount: number
   discoveredCount: number
+  totalCasts: number
+  rarestOdds: number
+  autoSellBelowOdds: number
+  fishpedia: Record<string, FishpediaEntry>
   upgrades: RodUpgrades
   muted: boolean
   evmAddress: string | null
   hasPendingModal: boolean
   onConsumeBait: (baitId: BaitId) => void
   onCatchSuccess: (fish: CaughtFish) => void
+  onAutoSellCatch: (fish: CaughtFish) => void
   onFailFinish: () => void
+  onCycleAutoSell: () => void
   onOpenShopModal: (modal: ShopModalId) => void
   onOpenWeb3Hub: () => void
   onSwitchZone: () => void
@@ -73,13 +98,19 @@ export function GameWorldStage({
   baitCount,
   bagCount,
   discoveredCount,
+  totalCasts,
+  rarestOdds,
+  autoSellBelowOdds,
+  fishpedia,
   upgrades,
   muted,
   evmAddress,
   hasPendingModal,
   onConsumeBait,
   onCatchSuccess,
+  onAutoSellCatch,
   onFailFinish,
+  onCycleAutoSell,
   onOpenShopModal,
   onOpenWeb3Hub,
   onSwitchZone,
@@ -88,31 +119,48 @@ export function GameWorldStage({
   confirmReset,
   onNotify,
 }: GameWorldStageProps) {
-  const maxDepth = getUpgradeValue('depth', upgrades.depth)
-  const baseSafeZone = getUpgradeValue('safeZone', upgrades.safeZone)
-  const reelSpeed = getUpgradeValue('reelSpeed', upgrades.reelSpeed)
-  const luckBonusPct = getUpgradeValue('luck', upgrades.luck ?? 1)
+  const rodLuck = getUpgradeValue('luck', upgrades.luck ?? 1)
+  const rollSpeed = getUpgradeValue('rollSpeed', upgrades.rollSpeed ?? 1)
+  const pityBonus = getUpgradeValue('pityBonus', upgrades.pityBonus ?? 1)
+  const shinyLuck = getUpgradeValue('shinyLuck', upgrades.shinyLuck ?? 1)
   const rodTier = getRodTierInfo(upgrades)
 
-  // Player movement & jump state
+  const castInCycle = totalCasts % RNG_LOOP_BALANCE.bonusRollInterval
+  const nextCastIsBonus = castInCycle === RNG_LOOP_BALANCE.bonusRollInterval - 1
+  const totalLuck = computeTotalLuck(rodLuck, selectedBait, false, pityBonus)
+  const bonusTotalLuck = computeTotalLuck(rodLuck, selectedBait, true, pityBonus)
+  const maxDepth = computeMaxDepthFromLuck(totalLuck)
+  const bonusMaxDepth = computeMaxDepthFromLuck(bonusTotalLuck)
+  const effectiveSpeed = computeEffectiveRollSpeed(rollSpeed, selectedBait)
+
   const [playerX, setPlayerX] = useState<number>(PLAYER_START_X)
   const [playerY, setPlayerY] = useState<number>(0)
   const [facing, setFacing] = useState<'left' | 'right'>('right')
   const [isWalking, setIsWalking] = useState<boolean>(false)
 
-  // Fishing phase & depth animation state
   const [phase, setPhase] = useState<FishingPhase>('IDLE')
-  const [castDepth, setCastDepth] = useState<number>(maxDepth)
   const [castProgress, setCastProgress] = useState<number>(0)
   const [catchAnimProgress, setCatchAnimProgress] = useState<number>(0)
-  const [hookDepth, setHookDepth] = useState<number>(0)
-  const [biteTimeLeft, setBiteTimeLeft] = useState<number>(1)
+  const [chargeRatio, setChargeRatio] = useState<number>(DEPTH_BALANCE.minChargeRatio)
+  const [castDepthMeters, setCastDepthMeters] = useState<number>(DEPTH_BALANCE.minDepthMeters)
+  const [currentHookDepthMeters, setCurrentHookDepthMeters] = useState<number>(0)
+  const [rollingStage, setRollingStage] = useState<'SINKING' | 'WAITING' | 'AUTO_REELING'>(
+    'SINKING'
+  )
+  const [autoReelPct, setAutoReelPct] = useState<number>(0)
   const [tension, setTension] = useState<number>(50)
+  const [safeCenter, setSafeCenter] = useState<number>(50)
+  const [safeWidth, setSafeWidth] = useState<number>(REEL_BALANCE.baseSafeZonePct)
   const [catchProgress, setCatchProgress] = useState<number>(0)
   const [dangerRatio, setDangerRatio] = useState<number>(0)
-  const [failReason, setFailReason] = useState<string>('')
+  const [escapeReason, setEscapeReason] = useState<string>('')
   const [hookedFish, setHookedFish] = useState<CaughtFish | null>(null)
   const [ferryAnim, setFerryAnim] = useState<FerryAnimationState | null>(null)
+  const [autoFish, setAutoFish] = useState<boolean>(false)
+  const [lastRollBanner, setLastRollBanner] = useState<{
+    fish: CaughtFish
+    soldGold: number
+  } | null>(null)
 
   const playerXRef = useRef<number>(PLAYER_START_X)
   const playerYRef = useRef<number>(0)
@@ -123,16 +171,30 @@ export function GameWorldStage({
   const moveRightRef = useRef<boolean>(false)
   const autoWalkTargetRef = useRef<number | null>(null)
   const pendingLandmarkRef = useRef<LandmarkId | null>(null)
-  const isHoldingRef = useRef<boolean>(false)
-  const castStartRef = useRef<number>(0)
-  const castDepthRef = useRef<number>(maxDepth)
   const hookedFishRef = useRef<CaughtFish | null>(null)
-  const failTimestampRef = useRef<number>(0)
+  const autoFishRef = useRef<boolean>(false)
+  const executeCastRef = useRef<(ratio: number) => void>(() => {})
+  const chargeRatioRef = useRef<number>(DEPTH_BALANCE.minChargeRatio)
+  const castDepthRef = useRef<number>(DEPTH_BALANCE.minDepthMeters)
+  const isHoldingRef = useRef<boolean>(false)
+  const tensionRef = useRef<number>(50)
+  const safeCenterRef = useRef<number>(50)
+  const catchProgressRef = useRef<number>(0)
+  const dangerRatioRef = useRef<number>(0)
+  const escapeTimeRef = useRef<number>(0)
 
   const updatePhase = useCallback((next: FishingPhase) => {
     phaseRef.current = next
     setPhase(next)
   }, [])
+
+  useEffect(() => {
+    autoFishRef.current = autoFish
+  }, [autoFish])
+
+  useEffect(() => {
+    preloadZoneSkins(zoneId)
+  }, [zoneId])
 
   useEffect(() => {
     if (hasPendingModal) {
@@ -145,28 +207,25 @@ export function GameWorldStage({
   }, [hasPendingModal])
 
   useEffect(() => {
-    if (phaseRef.current === 'IDLE') {
-      castDepthRef.current = maxDepth
-    }
-  }, [maxDepth])
+    if (!lastRollBanner) return
+    const timer = window.setTimeout(() => setLastRollBanner(null), 2200)
+    return () => window.clearTimeout(timer)
+  }, [lastRollBanner])
 
   const triggerJump = useCallback(() => {
     if (hasPendingModal || ferryActiveRef.current) return
-    const cur = phaseRef.current
-    if (cur !== 'IDLE' && cur !== 'MISSED' && cur !== 'ESCAPED') return
+    if (phaseRef.current !== 'IDLE' && phaseRef.current !== 'ESCAPED') return
     if (playerYRef.current <= 0.5) {
-      if (cur === 'MISSED' || cur === 'ESCAPED') {
-        updatePhase('IDLE')
-      }
       playerVyRef.current = JUMP_VELOCITY
       sound.play('jump')
     }
-  }, [hasPendingModal, updatePhase])
+  }, [hasPendingModal])
 
   const triggerLandmarkInteraction = useCallback(
     (landmarkId: LandmarkId) => {
       if (ferryActiveRef.current) return
       if (landmarkId === 'ferry') {
+        setAutoFish(false)
         const targetZone: ZoneId = zoneId === 'kub-river' ? 'solana-sea' : 'kub-river'
         moveLeftRef.current = false
         moveRightRef.current = false
@@ -195,21 +254,19 @@ export function GameWorldStage({
   const walkToLandmark = useCallback(
     (landmarkId: LandmarkId, autoInteract: boolean) => {
       if (hasPendingModal || ferryActiveRef.current) return
-      if (
-        phaseRef.current !== 'IDLE' &&
-        phaseRef.current !== 'MISSED' &&
-        phaseRef.current !== 'ESCAPED'
-      ) {
-        return
-      }
-      if (phaseRef.current === 'MISSED' || phaseRef.current === 'ESCAPED') {
+      if (phaseRef.current === 'ESCAPED') {
+        setEscapeReason('')
         updatePhase('IDLE')
+      } else if (phaseRef.current !== 'IDLE') {
+        return
       }
       const lm = LANDMARK_BY_ID[landmarkId]
       const dist = Math.abs(playerXRef.current - lm.walkStopX)
       if (dist <= 16) {
         setFacing(landmarkId === 'fishing-spot' ? 'right' : facing)
-        if (autoInteract && landmarkId !== 'fishing-spot') {
+        if (landmarkId === 'fishing-spot' && autoInteract) {
+          executeCastRef.current(DEPTH_BALANCE.autoWalkChargeRatio)
+        } else if (autoInteract && landmarkId !== 'fishing-spot') {
           triggerLandmarkInteraction(landmarkId)
         }
         return
@@ -219,6 +276,144 @@ export function GameWorldStage({
     },
     [facing, hasPendingModal, triggerLandmarkInteraction, updatePhase]
   )
+
+  const executeCast = useCallback(
+    (chargeRatioValue: number) => {
+      if (hasPendingModal || ferryActiveRef.current) return
+      if (phaseRef.current === 'ESCAPED') {
+        if (
+          performance.now() - escapeTimeRef.current <
+          REEL_BALANCE.escapeRetryCooldownMs
+        ) {
+          return
+        }
+        setEscapeReason('')
+        updatePhase('IDLE')
+      } else if (phaseRef.current !== 'IDLE' && phaseRef.current !== 'CHARGING') {
+        return
+      }
+
+      if (baitCount <= 0) {
+        setAutoFish(false)
+        updatePhase('IDLE')
+        onNotify('เหยื่อหมดแล้ว! เดินไปซื้อที่ร้านเหยื่อ')
+        walkToLandmark('bait-shop', true)
+        return
+      }
+
+      const nearby = findNearbyLandmark(playerXRef.current)
+      if (nearby?.id !== 'fishing-spot') {
+        updatePhase('IDLE')
+        walkToLandmark('fishing-spot', true)
+        return
+      }
+
+      autoWalkTargetRef.current = null
+      pendingLandmarkRef.current = null
+      playerYRef.current = 0
+      playerVyRef.current = 0
+      setPlayerY(0)
+      setFacing('right')
+
+      const isBonus =
+        totalCasts % RNG_LOOP_BALANCE.bonusRollInterval ===
+        RNG_LOOP_BALANCE.bonusRollInterval - 1
+      const baseLuckUsed = computeTotalLuck(rodLuck, selectedBait, isBonus, pityBonus)
+      const clampedRatio = Math.max(
+        DEPTH_BALANCE.minChargeRatio,
+        Math.min(1, chargeRatioValue)
+      )
+      const effectiveMaxDepth = computeMaxDepthFromLuck(baseLuckUsed)
+      const targetDepth = Math.max(1, Math.round(effectiveMaxDepth * clampedRatio))
+      const depthLuckMult = computeDepthLuckMultiplier(clampedRatio)
+      const finalLuckUsed = Math.round(baseLuckUsed * depthLuckMult * 100) / 100
+
+      const rolled = rollFishRng(
+        zoneId,
+        selectedBait,
+        finalLuckUsed,
+        shinyLuck,
+        isBonus,
+        targetDepth
+      )
+
+      castDepthRef.current = targetDepth
+      setCastDepthMeters(targetDepth)
+      setCurrentHookDepthMeters(0)
+      hookedFishRef.current = rolled
+      setHookedFish(rolled)
+      void preloadSpeciesSkin(rolled.speciesId)
+
+      onConsumeBait(selectedBait)
+      setCastProgress(0)
+      sound.play(isBonus ? 'upgrade' : 'cast')
+      updatePhase('CASTING_ANIM')
+    },
+    [
+      baitCount,
+      hasPendingModal,
+      onConsumeBait,
+      onNotify,
+      pityBonus,
+      rodLuck,
+      selectedBait,
+      shinyLuck,
+      totalCasts,
+      updatePhase,
+      walkToLandmark,
+      zoneId,
+    ]
+  )
+
+  useEffect(() => {
+    executeCastRef.current = executeCast
+  }, [executeCast])
+
+  const beginCharge = useCallback(() => {
+    if (hasPendingModal || ferryActiveRef.current) return
+    if (phaseRef.current === 'ESCAPED') {
+      if (performance.now() - escapeTimeRef.current < REEL_BALANCE.escapeRetryCooldownMs) {
+        return
+      }
+      setEscapeReason('')
+      updatePhase('IDLE')
+    } else if (phaseRef.current !== 'IDLE') {
+      return
+    }
+
+    if (baitCount <= 0) {
+      setAutoFish(false)
+      onNotify('เหยื่อหมดแล้ว! เดินไปซื้อที่ร้านเหยื่อ')
+      walkToLandmark('bait-shop', true)
+      return
+    }
+
+    const nearby = findNearbyLandmark(playerXRef.current)
+    if (nearby?.id !== 'fishing-spot') {
+      walkToLandmark('fishing-spot', true)
+      return
+    }
+
+    if (autoFishRef.current) {
+      executeCastRef.current(1.0)
+      return
+    }
+
+    autoWalkTargetRef.current = null
+    pendingLandmarkRef.current = null
+    playerYRef.current = 0
+    playerVyRef.current = 0
+    setPlayerY(0)
+    setFacing('right')
+    chargeRatioRef.current = DEPTH_BALANCE.minChargeRatio
+    setChargeRatio(DEPTH_BALANCE.minChargeRatio)
+    updatePhase('CHARGING')
+  }, [baitCount, hasPendingModal, onNotify, updatePhase, walkToLandmark])
+
+  const releaseCharge = useCallback(() => {
+    if (phaseRef.current !== 'CHARGING') return
+    executeCastRef.current(chargeRatioRef.current)
+  }, [])
 
   // Continuous 2D movement + jump physics loop
   useEffect(() => {
@@ -232,9 +427,7 @@ export function GameWorldStage({
       const canMove =
         !hasPendingModal &&
         !ferryActiveRef.current &&
-        (phaseRef.current === 'IDLE' ||
-          phaseRef.current === 'MISSED' ||
-          phaseRef.current === 'ESCAPED')
+        (phaseRef.current === 'IDLE' || phaseRef.current === 'ESCAPED')
 
       if (canMove) {
         const manualDir =
@@ -243,8 +436,8 @@ export function GameWorldStage({
         if (manualDir !== 0) {
           autoWalkTargetRef.current = null
           pendingLandmarkRef.current = null
-          if (phaseRef.current === 'MISSED' || phaseRef.current === 'ESCAPED') {
-            updatePhase('IDLE')
+          if (autoFishRef.current) {
+            setAutoFish(false)
           }
           const nextX = Math.max(
             WALK_MIN_X,
@@ -255,9 +448,6 @@ export function GameWorldStage({
           setFacing(manualDir > 0 ? 'right' : 'left')
           setIsWalking(true)
         } else if (autoWalkTargetRef.current !== null) {
-          if (phaseRef.current === 'MISSED' || phaseRef.current === 'ESCAPED') {
-            updatePhase('IDLE')
-          }
           const target = autoWalkTargetRef.current
           const delta = target - playerXRef.current
           const step = PLAYER_WALK_SPEED * dt
@@ -270,6 +460,7 @@ export function GameWorldStage({
             pendingLandmarkRef.current = null
             if (pending === 'fishing-spot') {
               setFacing('right')
+              executeCastRef.current(DEPTH_BALANCE.autoWalkChargeRatio)
             } else if (pending) {
               triggerLandmarkInteraction(pending)
             }
@@ -310,9 +501,9 @@ export function GameWorldStage({
 
     rafId = requestAnimationFrame(tick)
     return () => cancelAnimationFrame(rafId)
-  }, [hasPendingModal, triggerLandmarkInteraction, updatePhase])
+  }, [hasPendingModal, triggerLandmarkInteraction])
 
-  // Ferry sailing animation loop (7000ms rightward voyage -> horizon transition -> dock)
+  // Ferry sailing animation loop
   const isFerrySailing = Boolean(ferryAnim?.active)
   const ferryTargetZone = ferryAnim?.targetZone ?? 'solana-sea'
 
@@ -346,94 +537,40 @@ export function GameWorldStage({
     return () => cancelAnimationFrame(rafId)
   }, [isFerrySailing, ferryTargetZone, onSwitchZone])
 
-  const startCharging = useCallback(() => {
-    if (hasPendingModal || ferryActiveRef.current) return
-    if (baitCount <= 0) {
-      onNotify('เหยื่อหมดแล้ว! เดินไปซื้อที่ร้านเหยื่อ')
-      walkToLandmark('bait-shop', true)
-      return
-    }
-    if (
-      phaseRef.current === 'IDLE' ||
-      phaseRef.current === 'MISSED' ||
-      phaseRef.current === 'ESCAPED'
-    ) {
-      if (
-        (phaseRef.current === 'MISSED' || phaseRef.current === 'ESCAPED') &&
-        performance.now() - failTimestampRef.current < 260
-      ) {
-        return
-      }
-      autoWalkTargetRef.current = null
-      pendingLandmarkRef.current = null
-      playerYRef.current = 0
-      playerVyRef.current = 0
-      setPlayerY(0)
-      setFacing('right')
-      isHoldingRef.current = true
-      castStartRef.current = performance.now()
-      castDepthRef.current = 1
-      setCastDepth(1)
-      setHookDepth(0)
-      setCastProgress(0)
-      updatePhase('CHARGING_CAST')
-    }
-  }, [baitCount, hasPendingModal, onNotify, updatePhase, walkToLandmark])
-
-  const releaseCast = useCallback(() => {
-    if (phaseRef.current !== 'CHARGING_CAST') return
-    isHoldingRef.current = false
-
-    const lockedDepth = Math.max(1, Math.min(maxDepth, Math.round(castDepthRef.current)))
-    setCastDepth(lockedDepth)
-    castDepthRef.current = lockedDepth
-
-    const rolled = rollFish(zoneId, lockedDepth, selectedBait, luckBonusPct)
-    hookedFishRef.current = rolled
-    setHookedFish(rolled)
-
-    onConsumeBait(selectedBait)
-    setCastProgress(0)
-    setHookDepth(0)
-    sound.play('cast')
-    updatePhase('CASTING_ANIM')
-  }, [luckBonusPct, maxDepth, onConsumeBait, selectedBait, updatePhase, zoneId])
-
-  const triggerHook = useCallback(() => {
-    if (phaseRef.current !== 'BITE_ALERT') return
-    setTension(50)
-    setCatchProgress(0)
-    setDangerRatio(0)
-    isHoldingRef.current = false
-    sound.play('reelTick')
-    updatePhase('REELING')
-  }, [updatePhase])
-
-  // CHARGING_CAST oscillation loop
+  // CHARGING: hold-to-charge target cast depth gauge
   useEffect(() => {
-    if (phase !== 'CHARGING_CAST') return
+    if (phase !== 'CHARGING') return
+    const start = performance.now()
     let rafId = 0
-    const halfPeriodMs = 1150
 
     const tick = (now: number) => {
-      const elapsed = now - castStartRef.current
-      const cycle = (elapsed % (halfPeriodMs * 2)) / halfPeriodMs
-      const tri = cycle <= 1 ? cycle : 2 - cycle
-      const depth = Math.max(1, Math.min(maxDepth, Math.round(1 + tri * (maxDepth - 1))))
-      castDepthRef.current = depth
-      setCastDepth(depth)
+      const elapsed = now - start
+      const halfCycle = DEPTH_BALANCE.chargeCycleMs
+      const fullCycle = halfCycle * 2
+      const mod = elapsed % fullCycle
+      const wave = mod <= halfCycle ? mod / halfCycle : 2 - mod / halfCycle
+      const ratio =
+        DEPTH_BALANCE.minChargeRatio + wave * (1 - DEPTH_BALANCE.minChargeRatio)
+      chargeRatioRef.current = ratio
+      setChargeRatio(ratio)
       rafId = requestAnimationFrame(tick)
     }
 
     rafId = requestAnimationFrame(tick)
     return () => cancelAnimationFrame(rafId)
-  }, [phase, maxDepth])
+  }, [phase])
 
-  // CASTING_ANIM parabolic flight (520ms) -> splash -> WAITING_BITE
+  // CASTING_ANIM parabolic flight -> splash -> ROLLING
   useEffect(() => {
     if (phase !== 'CASTING_ANIM') return
     const start = performance.now()
-    const durationMs = 520
+    const castSpeed = autoFishRef.current
+      ? effectiveSpeed * RNG_LOOP_BALANCE.autoFishSpeedMultiplier
+      : effectiveSpeed
+    const durationMs = Math.max(
+      RNG_LOOP_BALANCE.minCastAnimMs,
+      Math.round(RNG_LOOP_BALANCE.baseCastAnimMs / castSpeed)
+    )
     let rafId = 0
 
     const tick = (now: number) => {
@@ -441,8 +578,7 @@ export function GameWorldStage({
       setCastProgress(progress)
       if (progress >= 1) {
         sound.play('splash')
-        setHookDepth(0)
-        updatePhase('WAITING_BITE')
+        updatePhase('ROLLING')
         return
       }
       rafId = requestAnimationFrame(tick)
@@ -450,136 +586,260 @@ export function GameWorldStage({
 
     rafId = requestAnimationFrame(tick)
     return () => cancelAnimationFrame(rafId)
-  }, [phase, updatePhase])
+  }, [effectiveSpeed, phase, updatePhase])
 
-  // WAITING_BITE: sink hook smoothly down to castDepth while waiting
+  // ROLLING: sink hook to target depth, wait for bite -> Auto-Fish Auto-Reels at 0.8x, Manual starts Reeling
   useEffect(() => {
-    if (phase !== 'WAITING_BITE') return
-    const targetDepth = castDepthRef.current
-    const sinkRate = Math.max(11, targetDepth / 1.6)
-    let curDepth = 0
-    let lastTime = performance.now()
-    let rafId = 0
+    if (phase !== 'ROLLING' || !hookedFishRef.current) return
+    const fish = hookedFishRef.current
+    const isAuto = autoFishRef.current
+    const speedFactor = Math.sqrt(Math.max(1, effectiveSpeed))
+    const autoDurationMult = isAuto ? 1 / RNG_LOOP_BALANCE.autoFishSpeedMultiplier : 1
 
-    const sinkTick = (now: number) => {
-      const dt = Math.min(0.05, (now - lastTime) / 1000)
-      lastTime = now
-      curDepth = Math.min(targetDepth, curDepth + sinkRate * dt)
-      setHookDepth(curDepth)
-      if (curDepth < targetDepth) {
-        rafId = requestAnimationFrame(sinkTick)
-      }
-    }
-    rafId = requestAnimationFrame(sinkTick)
+    const sinkDurationMs = Math.max(
+      RNG_LOOP_BALANCE.minRollWaitMs,
+      Math.round(
+        ((DEPTH_BALANCE.sinkBaseMs +
+          castDepthRef.current * DEPTH_BALANCE.sinkMsPerMeter) /
+          speedFactor) *
+          autoDurationMult
+      )
+    )
+    const biteWaitMs = Math.round(
+      ((RNG_LOOP_BALANCE.biteWaitMinMs +
+        Math.random() *
+          (RNG_LOOP_BALANCE.biteWaitMaxMs - RNG_LOOP_BALANCE.biteWaitMinMs)) /
+        speedFactor) *
+        autoDurationMult
+    )
+    const spec = TIER_SPECS[fish.tier]
+    const depthExtraSec =
+      (castDepthRef.current / DEPTH_BALANCE.maxDepthMeters) *
+      DEPTH_BALANCE.reelExtraSecPer100m
+    const autoReelMs = isAuto
+      ? Math.round(
+          ((spec.reelDurationSec + depthExtraSec) / speedFactor) *
+            1000 *
+            autoDurationMult
+        )
+      : 0
 
-    const multiplier = BAITS[selectedBait].biteTimeMultiplier
-    const waitMs = (3000 + Math.random() * 3000) * multiplier
-    const timer = window.setTimeout(() => {
-      setHookDepth(targetDepth)
-      sound.play('biteAlert')
-      setBiteTimeLeft(1)
-      updatePhase('BITE_ALERT')
-    }, waitMs)
-
-    return () => {
-      cancelAnimationFrame(rafId)
-      window.clearTimeout(timer)
-    }
-  }, [phase, selectedBait, updatePhase])
-
-  // BITE_ALERT 1.0s reaction window
-  useEffect(() => {
-    if (phase !== 'BITE_ALERT') return
+    const totalMs = sinkDurationMs + biteWaitMs + autoReelMs
     const start = performance.now()
-    const windowMs = 1000
+    let stage: 'SINKING' | 'WAITING' | 'AUTO_REELING' = 'SINKING'
+    let lastPct = -1
     let rafId = 0
+
+    setRollingStage('SINKING')
+    setAutoReelPct(0)
 
     const tick = (now: number) => {
-      const remaining = Math.max(0, 1 - (now - start) / windowMs)
-      setBiteTimeLeft(remaining)
-      if (remaining <= 0) {
-        sound.play('fail')
-        failTimestampRef.current = performance.now()
-        setHookDepth(0)
-        setFailReason('กดไม่ทัน 1 วินาที ปลาหนีไปแล้ว')
-        updatePhase('MISSED')
-        onFailFinish()
+      const elapsed = now - start
+      if (elapsed < sinkDurationMs) {
+        const progress = Math.min(1, elapsed / sinkDurationMs)
+        const eased = 1 - Math.pow(1 - progress, 2)
+        setCurrentHookDepthMeters(castDepthRef.current * eased)
+      } else if (elapsed < sinkDurationMs + biteWaitMs) {
+        setCurrentHookDepthMeters(castDepthRef.current)
+        if (stage !== 'WAITING') {
+          stage = 'WAITING'
+          setRollingStage('WAITING')
+        }
+      } else if (isAuto && elapsed < totalMs) {
+        if (stage !== 'AUTO_REELING') {
+          stage = 'AUTO_REELING'
+          setRollingStage('AUTO_REELING')
+        }
+        const reelProg = Math.min(
+          1,
+          (elapsed - sinkDurationMs - biteWaitMs) / Math.max(1, autoReelMs)
+        )
+        const pct = Math.round(reelProg * 100)
+        if (pct !== lastPct) {
+          lastPct = pct
+          setAutoReelPct(pct)
+        }
+        setCurrentHookDepthMeters(Math.max(0, castDepthRef.current * (1 - reelProg)))
+      }
+
+      if (elapsed >= totalMs) {
+        setRollingStage('SINKING')
+        setAutoReelPct(0)
+        if (isAuto) {
+          setCurrentHookDepthMeters(0)
+          setCatchAnimProgress(0)
+          if (fish.tier === 'apex') {
+            sound.play('catchApex')
+          } else if (fish.tier === 'legendary') {
+            sound.play('catchLegendary')
+          } else if (fish.tier === 'rare' || fish.tier === 'epic' || fish.isShiny) {
+            sound.play('catchRare')
+          } else {
+            sound.play('catchCommon')
+          }
+          updatePhase('CAUGHT_ANIM')
+          return
+        }
+
+        const width = Math.max(
+          REEL_BALANCE.minSafeWidthPct,
+          Math.round(REEL_BALANCE.baseSafeZonePct * spec.safeZoneMultiplier)
+        )
+        tensionRef.current = 50
+        safeCenterRef.current = 50
+        catchProgressRef.current = 0
+        dangerRatioRef.current = 0
+        isHoldingRef.current = false
+        setTension(50)
+        setSafeCenter(50)
+        setSafeWidth(width)
+        setCatchProgress(0)
+        setDangerRatio(0)
+        sound.play('biteAlert')
+        updatePhase('REELING')
         return
       }
+
       rafId = requestAnimationFrame(tick)
     }
 
     rafId = requestAnimationFrame(tick)
-    return () => cancelAnimationFrame(rafId)
-  }, [phase, onFailFinish, updatePhase])
+    return () => {
+      setRollingStage('SINKING')
+      setAutoReelPct(0)
+      cancelAnimationFrame(rafId)
+    }
+  }, [effectiveSpeed, phase, updatePhase])
 
-  // REELING mini-game loop
+  // REELING: Lighter Safe-Zone Tension Minigame for Manual Fishing
   useEffect(() => {
     if (phase !== 'REELING' || !hookedFishRef.current) return
-
     const fish = hookedFishRef.current
     const spec = TIER_SPECS[fish.tier]
-    const safeWidth = Math.max(8, baseSafeZone * spec.safeZoneMultiplier)
-    const safeMin = 50 - safeWidth / 2
-    const safeMax = 50 + safeWidth / 2
-    const targetSeconds = spec.reelDurationSec / reelSpeed
-    const startDepth = castDepthRef.current
+    const width = Math.max(
+      REEL_BALANCE.minSafeWidthPct,
+      Math.round(REEL_BALANCE.baseSafeZonePct * spec.safeZoneMultiplier)
+    )
+    const halfW = width / 2
+    const depthExtraSec =
+      (castDepthRef.current / DEPTH_BALANCE.maxDepthMeters) *
+      DEPTH_BALANCE.reelExtraSecPer100m
+    const targetSeconds =
+      (spec.reelDurationSec + depthExtraSec) / Math.sqrt(Math.max(1, effectiveSpeed))
 
-    let curTension = 50
-    let curProgress = 0
-    let curDanger = 0
-    let lastTime = performance.now()
-    let gustTimer = 0
+    let last = performance.now()
     let gustForce = 0
-    let tickSoundAcc = 0
+    let gustTimer = 0
+    let safeTarget = 50
+    let safeTargetTimer = 0
+    let lastTickSound = 0
     let rafId = 0
 
+    const minCenter = Math.max(
+      halfW + REEL_BALANCE.safeCenterBoundsPadding,
+      50 - spec.safeZoneDriftRange
+    )
+    const maxCenter = Math.min(
+      100 - halfW - REEL_BALANCE.safeCenterBoundsPadding,
+      50 + spec.safeZoneDriftRange
+    )
+
     const tick = (now: number) => {
-      const dt = Math.min(0.05, (now - lastTime) / 1000)
-      lastTime = now
+      const dt = Math.min(0.05, (now - last) / 1000)
+      last = now
 
       gustTimer -= dt
       if (gustTimer <= 0) {
-        gustTimer = 0.35 + Math.random() * 0.45
-        const dir = Math.random() < 0.72 ? -1 : 0.65
-        gustForce = dir * spec.pullStrength * (18 + Math.random() * 24)
+        gustTimer =
+          REEL_BALANCE.gustIntervalMinSec +
+          Math.random() * REEL_BALANCE.gustIntervalSpanSec
+        const dir =
+          Math.random() < REEL_BALANCE.gustDownChance
+            ? REEL_BALANCE.gustDownFactor
+            : REEL_BALANCE.gustUpFactor
+        gustForce =
+          dir *
+          (REEL_BALANCE.gustForceBase + Math.random() * REEL_BALANCE.gustForceSpan) *
+          spec.pullStrength
       }
 
-      const waveForce = Math.sin(now / 180) * spec.pullStrength * 14
-      const holdingForce = isHoldingRef.current ? 66 : -44
-      curTension = Math.max(
+      const waveForce =
+        Math.sin(now / REEL_BALANCE.wavePeriodMs) *
+        REEL_BALANCE.waveForceScale *
+        spec.pullStrength
+      const inputForce = isHoldingRef.current
+        ? REEL_BALANCE.holdForce
+        : REEL_BALANCE.releaseForce
+      const nextTension = Math.max(
         0,
-        Math.min(100, curTension + (holdingForce + gustForce + waveForce) * dt)
+        Math.min(100, tensionRef.current + (inputForce + gustForce + waveForce) * dt)
       )
+      tensionRef.current = nextTension
+      setTension(nextTension)
 
-      const inSafe = curTension >= safeMin && curTension <= safeMax
-      if (inSafe) {
-        curProgress = Math.min(100, curProgress + (100 / targetSeconds) * dt)
-        curDanger = Math.max(0, curDanger - dt * 1.4)
-        tickSoundAcc += dt
-        if (tickSoundAcc >= 0.28) {
-          tickSoundAcc = 0
+      if (spec.safeZoneDriftSpeed > 0 && spec.safeZoneDriftRange > 0) {
+        safeTargetTimer -= dt
+        if (safeTargetTimer <= 0) {
+          safeTargetTimer =
+            REEL_BALANCE.safeTargetPauseMinSec +
+            Math.random() * REEL_BALANCE.safeTargetPauseSpanSec
+          safeTarget = minCenter + Math.random() * Math.max(0, maxCenter - minCenter)
+        }
+        const diff = safeTarget - safeCenterRef.current
+        const step = spec.safeZoneDriftSpeed * dt
+        const nextCenter =
+          Math.abs(diff) <= step
+            ? safeTarget
+            : safeCenterRef.current + Math.sign(diff) * step
+        safeCenterRef.current = nextCenter
+        setSafeCenter(nextCenter)
+      }
+
+      const inZone = Math.abs(nextTension - safeCenterRef.current) <= halfW
+      let nextProg = catchProgressRef.current
+      let nextDanger = dangerRatioRef.current
+
+      if (inZone) {
+        nextProg = Math.min(100, nextProg + (100 / targetSeconds) * dt)
+        nextDanger = Math.max(0, nextDanger - REEL_BALANCE.dangerDecayInsidePerSec * dt)
+        if (isHoldingRef.current && now - lastTickSound > 240) {
+          lastTickSound = now
           sound.play('reelTick')
         }
       } else {
-        const atExtreme = curTension <= 4 || curTension >= 96
-        curDanger += dt * (atExtreme ? 1.15 : 0.48)
+        const isExtreme =
+          nextTension <= REEL_BALANCE.extremeLowTension ||
+          nextTension >= REEL_BALANCE.extremeHighTension
+        nextProg = Math.max(
+          0,
+          nextProg -
+            REEL_BALANCE.progressDecayOutsidePerSec * spec.progressDecayMultiplier * dt
+        )
+        nextDanger = Math.min(
+          1,
+          nextDanger +
+            (isExtreme
+              ? REEL_BALANCE.dangerGainExtremePerSec
+              : REEL_BALANCE.dangerGainOutsidePerSec) *
+              dt
+        )
       }
 
-      setTension(curTension)
-      setCatchProgress(curProgress)
-      setHookDepth(Math.max(0.5, startDepth * (1 - curProgress / 100)))
-      setDangerRatio(Math.min(1, curDanger))
+      catchProgressRef.current = nextProg
+      dangerRatioRef.current = nextDanger
+      setCatchProgress(nextProg)
+      setDangerRatio(nextDanger)
+      setCurrentHookDepthMeters(Math.max(0, castDepthRef.current * (1 - nextProg / 100)))
 
-      if (curProgress >= 100) {
+      if (nextProg >= 100) {
         isHoldingRef.current = false
-        setHookDepth(0)
+        setCurrentHookDepthMeters(0)
         setCatchAnimProgress(0)
         if (fish.tier === 'apex') {
           sound.play('catchApex')
         } else if (fish.tier === 'legendary') {
           sound.play('catchLegendary')
-        } else if (fish.tier === 'rare' || fish.tier === 'epic') {
+        } else if (fish.tier === 'rare' || fish.tier === 'epic' || fish.isShiny) {
           sound.play('catchRare')
         } else {
           sound.play('catchCommon')
@@ -588,15 +848,16 @@ export function GameWorldStage({
         return
       }
 
-      if (curDanger >= 1) {
+      if (nextDanger >= 1) {
         isHoldingRef.current = false
-        setHookDepth(0)
+        setCurrentHookDepthMeters(0)
+        escapeTimeRef.current = now
         sound.play('fail')
-        failTimestampRef.current = performance.now()
-        setFailReason(
-          curTension >= 50
-            ? 'สายตึงเกินจนขาด ปล่อยจังหวะให้สายคลายบ้าง'
-            : 'สายหย่อนเกิน ปลาสะบัดหลุด'
+        setEscapeReason(
+          nextTension >= REEL_BALANCE.extremeHighTension ||
+            nextTension > safeCenterRef.current
+            ? 'แรงตึงสูงเกิน สายขาด!'
+            : 'สายหย่อนเกิน ปลาหลุดไปแล้ว!'
         )
         updatePhase('ESCAPED')
         onFailFinish()
@@ -607,15 +868,18 @@ export function GameWorldStage({
     }
 
     rafId = requestAnimationFrame(tick)
-    return () => cancelAnimationFrame(rafId)
-  }, [phase, baseSafeZone, reelSpeed, onCatchSuccess, onFailFinish, updatePhase])
+    return () => {
+      isHoldingRef.current = false
+      cancelAnimationFrame(rafId)
+    }
+  }, [effectiveSpeed, onFailFinish, phase, updatePhase])
 
-  // CAUGHT_ANIM: fish leaps out of water (720ms) -> open frameless catch pop-up
+  // CAUGHT_ANIM: fish leaps out of water -> Auto-Sell (if Auto-Fish ON) or Cutscene/CatchModal
   useEffect(() => {
     if (phase !== 'CAUGHT_ANIM' || !hookedFishRef.current) return
     const caughtFish = hookedFishRef.current
     const start = performance.now()
-    const durationMs = 720
+    const durationMs = RNG_LOOP_BALANCE.catchLeapDurationMs
     let rafId = 0
 
     const tick = (now: number) => {
@@ -623,7 +887,22 @@ export function GameWorldStage({
       setCatchAnimProgress(progress)
       if (progress >= 1) {
         updatePhase('IDLE')
-        onCatchSuccess(caughtFish)
+        const isNewSpecies = !fishpedia[caughtFish.speciesId]
+        const canAutoSell =
+          autoFishRef.current &&
+          autoSellBelowOdds > 0 &&
+          caughtFish.displayOdds < autoSellBelowOdds &&
+          !caughtFish.isShiny &&
+          caughtFish.displayOdds < RNG_LOOP_BALANCE.autoSellProtectMinOdds &&
+          !isNewSpecies
+
+        if (canAutoSell) {
+          sound.play('coin')
+          setLastRollBanner({ fish: caughtFish, soldGold: caughtFish.sellGold })
+          onAutoSellCatch(caughtFish)
+        } else {
+          onCatchSuccess(caughtFish)
+        }
         return
       }
       rafId = requestAnimationFrame(tick)
@@ -631,33 +910,42 @@ export function GameWorldStage({
 
     rafId = requestAnimationFrame(tick)
     return () => cancelAnimationFrame(rafId)
-  }, [phase, onCatchSuccess, updatePhase])
+  }, [autoSellBelowOdds, fishpedia, onAutoSellCatch, onCatchSuccess, phase, updatePhase])
+
+  // Auto-Fish loop trigger when IDLE and no modal open
+  useEffect(() => {
+    if (!autoFish || hasPendingModal || ferryActiveRef.current || phase !== 'IDLE') {
+      return
+    }
+    const timer = window.setTimeout(() => {
+      if (autoFishRef.current && phaseRef.current === 'IDLE' && !hasPendingModal) {
+        executeCastRef.current(1.0)
+      }
+    }, RNG_LOOP_BALANCE.autoFishCooldownMs)
+    return () => window.clearTimeout(timer)
+  }, [autoFish, hasPendingModal, phase])
 
   const handleWorldPointerDown = useCallback(
     (worldX: number) => {
       if (hasPendingModal || ferryActiveRef.current) return
-      const cur = phaseRef.current
-      if (cur === 'BITE_ALERT') {
-        triggerHook()
-        return
-      }
-      if (cur === 'REELING') {
+      if (phaseRef.current === 'REELING') {
         isHoldingRef.current = true
         return
       }
-      if (
-        cur === 'WAITING_BITE' ||
-        cur === 'CHARGING_CAST' ||
-        cur === 'CASTING_ANIM' ||
-        cur === 'CAUGHT_ANIM'
-      ) {
+      if (phaseRef.current === 'ESCAPED') {
+        if (performance.now() - escapeTimeRef.current < REEL_BALANCE.escapeRetryCooldownMs) {
+          return
+        }
+        setEscapeReason('')
+        updatePhase('IDLE')
+      } else if (phaseRef.current !== 'IDLE') {
         return
       }
 
       const nearby = findNearbyLandmark(playerXRef.current)
       if (worldX >= WATER_START_X) {
         if (nearby?.id === 'fishing-spot') {
-          startCharging()
+          beginCharge()
         } else {
           walkToLandmark('fishing-spot', true)
         }
@@ -666,9 +954,10 @@ export function GameWorldStage({
 
       const hitLandmark = findLandmarkAtWorldX(worldX)
       if (hitLandmark) {
+        setAutoFish(false)
         if (hitLandmark.id === 'fishing-spot') {
           if (nearby?.id === 'fishing-spot') {
-            startCharging()
+            beginCharge()
           } else {
             walkToLandmark('fishing-spot', true)
           }
@@ -680,16 +969,13 @@ export function GameWorldStage({
         return
       }
 
-      if (cur === 'MISSED' || cur === 'ESCAPED') {
-        updatePhase('IDLE')
-      }
+      setAutoFish(false)
       pendingLandmarkRef.current = null
       autoWalkTargetRef.current = Math.max(WALK_MIN_X, Math.min(WALK_MAX_X, worldX))
     },
     [
+      beginCharge,
       hasPendingModal,
-      startCharging,
-      triggerHook,
       triggerLandmarkInteraction,
       updatePhase,
       walkToLandmark,
@@ -697,39 +983,13 @@ export function GameWorldStage({
   )
 
   const handleWorldPointerUp = useCallback(() => {
-    if (phaseRef.current === 'CHARGING_CAST') {
-      releaseCast()
-    } else if (phaseRef.current === 'REELING') {
-      isHoldingRef.current = false
+    isHoldingRef.current = false
+    if (phaseRef.current === 'CHARGING') {
+      releaseCharge()
     }
-  }, [releaseCast])
+  }, [releaseCharge])
 
-  const handleFishKeyDown = useCallback(() => {
-    if (hasPendingModal || ferryActiveRef.current) return
-    const cur = phaseRef.current
-    if (cur === 'BITE_ALERT') {
-      triggerHook()
-    } else if (cur === 'REELING') {
-      isHoldingRef.current = true
-    } else if (cur === 'IDLE' || cur === 'MISSED' || cur === 'ESCAPED') {
-      const nearby = findNearbyLandmark(playerXRef.current)
-      if (nearby?.id === 'fishing-spot') {
-        startCharging()
-      } else {
-        walkToLandmark('fishing-spot', true)
-      }
-    }
-  }, [hasPendingModal, startCharging, triggerHook, walkToLandmark])
-
-  const handleFishKeyUp = useCallback(() => {
-    if (phaseRef.current === 'CHARGING_CAST') {
-      releaseCast()
-    } else if (phaseRef.current === 'REELING') {
-      isHoldingRef.current = false
-    }
-  }, [releaseCast])
-
-  // Keyboard controls: A/D walk, Space/W/ArrowUp = JUMP, E/Enter = interact, F = fish
+  // Keyboard controls: A/D walk, Space/W/ArrowUp = JUMP, E/Enter = interact, F = roll fish
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (hasPendingModal || ferryActiveRef.current) return
@@ -751,15 +1011,27 @@ export function GameWorldStage({
       }
       if ((e.code === 'KeyE' || e.code === 'Enter') && !e.repeat) {
         const nearby = findNearbyLandmark(playerXRef.current)
-        if (nearby && nearby.id !== 'fishing-spot' && phaseRef.current === 'IDLE') {
+        if (
+          nearby &&
+          nearby.id !== 'fishing-spot' &&
+          (phaseRef.current === 'IDLE' || phaseRef.current === 'ESCAPED')
+        ) {
           e.preventDefault()
+          if (phaseRef.current === 'ESCAPED') {
+            setEscapeReason('')
+            updatePhase('IDLE')
+          }
           triggerLandmarkInteraction(nearby.id)
         }
         return
       }
-      if (e.code === 'KeyF' && !e.repeat) {
+      if (e.code === 'KeyF') {
         e.preventDefault()
-        handleFishKeyDown()
+        if (phaseRef.current === 'REELING') {
+          isHoldingRef.current = true
+        } else if (phaseRef.current !== 'CHARGING' && !e.repeat) {
+          beginCharge()
+        }
       }
     }
 
@@ -769,8 +1041,10 @@ export function GameWorldStage({
       } else if (e.code === 'ArrowRight' || e.code === 'KeyD') {
         moveRightRef.current = false
       } else if (e.code === 'KeyF') {
-        e.preventDefault()
-        handleFishKeyUp()
+        isHoldingRef.current = false
+        if (phaseRef.current === 'CHARGING') {
+          releaseCharge()
+        }
       }
     }
 
@@ -781,33 +1055,25 @@ export function GameWorldStage({
       window.removeEventListener('keyup', onKeyUp)
     }
   }, [
-    handleFishKeyDown,
-    handleFishKeyUp,
+    beginCharge,
     hasPendingModal,
+    releaseCharge,
     triggerJump,
     triggerLandmarkInteraction,
+    updatePhase,
   ])
 
   const zone = ZONES[zoneId]
   const currentBait = BAITS[selectedBait]
-  const activeSafeWidth =
-    phase === 'REELING' && hookedFish
-      ? Math.max(8, baseSafeZone * TIER_SPECS[hookedFish.tier].safeZoneMultiplier)
-      : baseSafeZone
-  const safeMin = 50 - activeSafeWidth / 2
-  const safeMax = 50 + activeSafeWidth / 2
-  const isTensionInSafe = tension >= safeMin && tension <= safeMax
-  const displayDepth =
-    phase === 'CHARGING_CAST' || phase === 'CASTING_ANIM' ? castDepth : hookDepth
-  const activeDepthLv = getDepthLevel(Math.max(1, Math.round(displayDepth)))
   const nearbyLandmark = findNearbyLandmark(playerX)
-  const isFishingBusy =
-    phase === 'CHARGING_CAST' ||
-    phase === 'CASTING_ANIM' ||
-    phase === 'WAITING_BITE' ||
-    phase === 'BITE_ALERT' ||
-    phase === 'REELING' ||
-    phase === 'CAUGHT_ANIM'
+  const isFishingBusy = phase !== 'IDLE' && phase !== 'ESCAPED'
+  const showHookedVisual = (phase === 'CAUGHT_ANIM' || phase === 'REELING') && Boolean(hookedFish)
+  const previewMaxDepth = nextCastIsBonus ? bonusMaxDepth : maxDepth
+  const previewDepthMeters = Math.max(1, Math.round(previewMaxDepth * chargeRatio))
+  const isDeepChargeZone = chargeRatio >= DEPTH_BALANCE.deepBonusThresholdRatio
+  const lastBannerSpecies = lastRollBanner
+    ? FISH_BY_ID[lastRollBanner.fish.speciesId]
+    : null
 
   return (
     <div className="relative h-full w-full overflow-hidden">
@@ -819,19 +1085,16 @@ export function GameWorldStage({
         isWalking={isWalking && !hasPendingModal}
         nearbyLandmarkId={nearbyLandmark?.id ?? null}
         phase={phase}
-        castDepth={castDepth}
-        maxDepth={maxDepth}
         castProgress={castProgress}
         catchAnimProgress={catchAnimProgress}
-        hookDepth={hookDepth}
+        chargeRatio={chargeRatio}
+        currentHookDepthMeters={currentHookDepthMeters}
         tension={tension}
-        hookedTier={
-          (phase === 'REELING' || phase === 'CAUGHT_ANIM') && hookedFish
-            ? hookedFish.tier
-            : null
-        }
+        hookedSpeciesId={showHookedVisual && hookedFish ? hookedFish.speciesId : null}
+        hookedIsShiny={showHookedVisual && Boolean(hookedFish?.isShiny)}
+        hookedTier={showHookedVisual && hookedFish ? hookedFish.tier : null}
         hookedColor={
-          (phase === 'REELING' || phase === 'CAUGHT_ANIM') && hookedFish
+          showHookedVisual && hookedFish
             ? (FISH_BY_ID[hookedFish.speciesId]?.primaryColor ?? null)
             : null
         }
@@ -839,25 +1102,65 @@ export function GameWorldStage({
         ferryAnim={ferryAnim}
         onWorldPointerDown={handleWorldPointerDown}
         onWorldPointerUp={handleWorldPointerUp}
-        onWorldPointerLeave={() => {
-          if (phaseRef.current === 'REELING') {
-            isHoldingRef.current = false
-          }
-        }}
+        onWorldPointerLeave={handleWorldPointerUp}
       />
 
-      {/* Responsive Top HUD Overlay (Zero overlap on mobile & desktop) */}
+      {/* Responsive Top HUD Overlay */}
       <div
         className="pointer-events-none absolute top-2.5 right-2.5 left-2.5 flex flex-wrap items-start justify-between gap-2"
         onPointerDown={(e) => e.stopPropagation()}
       >
-        <div className="flex flex-col items-start gap-1">
+        <div className="flex flex-col items-start gap-1.5">
           <div className="sdv-wood rounded-md px-2.5 py-1 text-[11px] font-extrabold text-[#fff6df] sm:py-1.5 sm:text-xs">
-            {rodTier.thaiName} · {maxDepth}m · Safe {baseSafeZone}% · {reelSpeed.toFixed(2)}x
-            {luckBonusPct > 0 ? ` · Luck +${luckBonusPct}%` : ''}
+            {rodTier.thaiName} · Luck x{totalLuck.toFixed(2)} · ลึกสุด {maxDepth}m · Speed{' '}
+            {effectiveSpeed.toFixed(2)}x
+            {` · Bonus ${castInCycle}/${RNG_LOOP_BALANCE.bonusRollInterval}`}
+            {rarestOdds > 0 ? ` · Best ${formatOdds(rarestOdds)}` : ''}
           </div>
+
+          <div className="pointer-events-auto flex flex-wrap items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => {
+                if (phaseRef.current === 'ESCAPED') {
+                  setEscapeReason('')
+                  updatePhase('IDLE')
+                }
+                setAutoFish((prev) => !prev)
+              }}
+              className={`sdv-btn flex cursor-pointer items-center gap-1 rounded-sm px-2.5 py-1 text-[11px] font-black ${
+                autoFish ? 'sdv-btn-green' : 'sdv-btn-wood'
+              }`}
+            >
+              {autoFish ? (
+                <>
+                  <Square className="h-3 w-3 fill-current" />
+                  Auto-Fish: ON ({RNG_LOOP_BALANCE.autoFishSpeedMultiplier}x)
+                </>
+              ) : (
+                <>
+                  <Play className="h-3 w-3 fill-current" />
+                  Auto-Fish: OFF
+                </>
+              )}
+            </button>
+
+            <button
+              type="button"
+              onClick={onCycleAutoSell}
+              title="ขายอัตโนมัติเฉพาะปลาที่สุ่มง่ายกว่าเกณฑ์ (ยกเว้นพันธุ์ใหม่, ไชนี่ และ 1 in 500+)"
+              className={`sdv-btn cursor-pointer rounded-sm px-2.5 py-1 text-[11px] font-extrabold ${
+                autoSellBelowOdds > 0 ? 'sdv-btn-gold' : 'sdv-btn-wood'
+              }`}
+            >
+              {autoSellBelowOdds > 0
+                ? `Auto-Sell < 1 in ${autoSellBelowOdds}`
+                : 'Auto-Sell: OFF'}
+            </button>
+          </div>
+
           <div className="hidden rounded-sm border border-[#3a1c0a] bg-[#1a110b]/75 px-2 py-0.5 text-[11px] font-semibold text-[#f3d9b1] sm:block">
-            A/D เดิน · Space กระโดด · E เข้าร้าน · คลิกผืนน้ำค้าง (หรือ F) ตกปลา
+            A/D เดิน · Space กระโดด · E เข้าร้าน · กดค้างคลิกน้ำ (หรือ F) กะความลึกตกปลา
           </div>
         </div>
 
@@ -887,7 +1190,9 @@ export function GameWorldStage({
 
             <div className="sdv-card flex items-center gap-1 rounded-sm px-2 py-0.5 font-mono text-[11px] font-extrabold">
               <BookOpen className="h-3 w-3 text-[#15803d]" />
-              <span>{discoveredCount}/{FISH_SPECIES.length}</span>
+              <span>
+                {discoveredCount}/{FISH_SPECIES.length}
+              </span>
             </div>
 
             <button
@@ -926,16 +1231,10 @@ export function GameWorldStage({
             </button>
           </div>
 
-          {isFishingBusy && (
-            <div className="sdv-parchment rounded-md px-3 py-1 text-right">
-              <div className="text-[10px] font-extrabold uppercase tracking-wider text-[#6b3a1e]">
-                Depth Lv.{activeDepthLv}
-              </div>
-              <div className="font-mono text-xs font-black text-[#3b1e0a] sm:text-sm">
-                {phase === 'CHARGING_CAST' || phase === 'CASTING_ANIM'
-                  ? `${castDepth}m / ${maxDepth}m`
-                  : `${hookDepth.toFixed(1)}m / ${castDepth}m`}
-              </div>
+          {nextCastIsBonus && !isFishingBusy && (
+            <div className="sdv-parchment rounded-md border-amber-400 px-3 py-1 text-xs font-black text-[#b45309]">
+              <Sparkles className="mr-1 inline h-3.5 w-3.5 text-amber-500" />
+              ไม้ถัดไป: BONUS ROLL x{pityBonus.toFixed(1)} Luck · ลึกสุด {bonusMaxDepth}m!
             </div>
           )}
         </div>
@@ -951,163 +1250,248 @@ export function GameWorldStage({
             triggerJump()
           }}
           aria-label="Jump"
-          className="sdv-btn sdv-btn-gold absolute bottom-4 left-4 hidden h-12 w-12 items-center justify-center rounded-md opacity-85 select-none touch-none [@media(pointer:coarse)]:flex"
+          className="sdv-btn sdv-btn-wood fixed right-4 bottom-4 z-20 flex h-11 w-11 items-center justify-center rounded-full opacity-85 md:hidden"
         >
           <ArrowUp className="h-5 w-5" />
         </button>
       )}
 
-      {/* Ferry Sailing Banner with Progress Bar */}
-      {ferryAnim?.active && (
-        <div className="pointer-events-none absolute top-16 left-1/2 -translate-x-1/2">
-          <div className="sdv-parchment w-60 rounded-md px-4 py-2 text-center sm:w-72">
-            <div className="text-xs font-extrabold text-[#3b1e0a] sm:text-sm">
-              กำลังล่องเรือสู่ {ZONES[ferryAnim.targetZone].name}...
-            </div>
-            <div className="mt-1.5 h-2 w-full overflow-hidden rounded-sm border border-[#3a1c0a] bg-[#2a1508]">
-              <div
-                className={`h-full transition-none ${
-                  ferryAnim.targetZone === 'solana-sea'
-                    ? 'bg-gradient-to-r from-[#9945FF] via-[#00D1FF] to-[#14F195]'
-                    : 'bg-gradient-to-r from-[#00D66C] to-[#FFD700]'
-                }`}
-                style={{ width: `${Math.round(ferryAnim.progress * 100)}%` }}
-              />
-            </div>
+      {/* Sailing Status Pill */}
+      {isFerrySailing && (
+        <div className="pointer-events-none absolute top-20 left-1/2 -translate-x-1/2">
+          <div className="sdv-parchment flex items-center gap-2 rounded-md px-4 py-1.5 text-xs font-black">
+            <Waves className="h-4 w-4 text-[#0284c7]" />
+            <span>กำลังล่องเรือข้ามไป {ZONES[ferryTargetZone].name}...</span>
           </div>
         </div>
       )}
 
-      {/* CHARGING_CAST Depth Gauge */}
-      {phase === 'CHARGING_CAST' && (
-        <div className="pointer-events-none absolute inset-0 flex items-center justify-center p-4">
-          <div className="sdv-parchment w-64 rounded-md p-3.5">
-            <div className="mb-1.5 flex items-center justify-between text-xs font-extrabold">
-              <span>ปล่อยมือเพื่อเหวี่ยง</span>
-              <span className="font-mono text-[#b45309]">
-                {castDepth}m (Lv.{activeDepthLv})
+      {/* CHARGING Cast Depth Gauge HUD */}
+      {phase === 'CHARGING' && (
+        <div
+          className="pointer-events-auto absolute bottom-5 left-4 z-20 w-[290px] sm:w-[340px]"
+          onPointerDown={(e) => e.stopPropagation()}
+          onPointerUp={(e) => {
+            e.stopPropagation()
+            releaseCharge()
+          }}
+        >
+          <div className="sdv-parchment rounded-lg p-3 shadow-xl">
+            <div className="mb-1.5 flex items-center justify-between gap-2 text-xs font-black">
+              <span className="text-[#3b1e0a]">
+                กำลังกะความลึก · {getDepthZoneLabel(previewDepthMeters)}
+              </span>
+              <span className="font-mono text-[#0369a1]">
+                {previewDepthMeters}m / {previewMaxDepth}m
               </span>
             </div>
-            <div className="h-4 w-full overflow-hidden rounded-sm border-2 border-[#3a1c0a] bg-[#2a1508]">
+
+            <div className="relative mb-2 h-5 w-full overflow-hidden rounded-sm border-2 border-[#3a1c0a] bg-[#241309]">
               <div
-                className="h-full bg-gradient-to-r from-sky-400 via-emerald-400 to-amber-400 transition-none"
-                style={{ width: `${(castDepth / maxDepth) * 100}%` }}
+                className="absolute inset-y-0 right-0 border-l-2 border-amber-200 bg-amber-400/35"
+                style={{
+                  width: `${Math.round((1 - DEPTH_BALANCE.deepBonusThresholdRatio) * 100)}%`,
+                }}
               />
+              <div
+                className={`h-full transition-[width] duration-75 ${
+                  isDeepChargeZone
+                    ? 'bg-gradient-to-r from-sky-400 via-amber-300 to-yellow-400'
+                    : 'bg-gradient-to-r from-cyan-600 to-sky-400'
+                }`}
+                style={{ width: `${Math.round(chargeRatio * 100)}%` }}
+              />
+            </div>
+
+            <div className="flex items-center justify-between gap-2 text-[10px] font-bold">
+              <span className="text-[#6b3a1e]">
+                ปล่อยคลิก / แตะ / F เพื่อเหวี่ยงเบ็ด
+              </span>
+              {isDeepChargeZone ? (
+                <span className="font-black text-amber-700">Deep Dive +15% Luck!</span>
+              ) : (
+                <span className="text-[#0369a1]">เล็งแถบทอง ลุ้น +15% Luck</span>
+              )}
             </div>
           </div>
         </div>
       )}
 
-      {/* WAITING_BITE Compact Pill */}
-      {phase === 'WAITING_BITE' && (
-        <div className="pointer-events-none absolute bottom-5 left-1/2 -translate-x-1/2">
-          <div className="sdv-parchment flex items-center gap-2 rounded-md px-3.5 py-1.5 text-xs font-extrabold">
-            <Anchor className="h-3.5 w-3.5 animate-bounce text-[#b45309]" />
+      {/* ROLLING Status Pill */}
+      {phase === 'ROLLING' && hookedFish && (
+        <div className="pointer-events-none absolute bottom-6 left-1/2 -translate-x-1/2">
+          <div
+            className={`sdv-parchment flex items-center gap-2 rounded-md px-4 py-1.5 text-xs font-extrabold ${
+              hookedFish.wasBonusRoll ? 'ring-2 ring-cyan-400' : ''
+            }`}
+          >
+            <Sparkles
+              className={`h-4 w-4 animate-spin ${
+                hookedFish.wasBonusRoll ? 'text-cyan-600' : 'text-[#b45309]'
+              }`}
+            />
             <span>
-              จมสู่ระดับ {hookDepth.toFixed(1)}m / {castDepth}m
-              {selectedBait === 'speed' ? ' ⚡' : ''}
+              {hookedFish.wasBonusRoll ? '★ BONUS ROLL! ' : ''}
+              {rollingStage === 'AUTO_REELING'
+                ? `Auto (${RNG_LOOP_BALANCE.autoFishSpeedMultiplier}x) กำลังดึงขึ้น ${autoReelPct}% · เหลือ ${Math.max(1, Math.round(currentHookDepthMeters))}m`
+                : rollingStage === 'WAITING'
+                  ? `รอปลากินเหยื่อที่ความลึก ${castDepthMeters}m... (Luck x${hookedFish.luckUsed.toFixed(2)})`
+                  : `กำลังหย่อนลึก ${Math.round(currentHookDepthMeters)}m / ${castDepthMeters}m (Luck x${hookedFish.luckUsed.toFixed(2)})`}
             </span>
           </div>
         </div>
       )}
 
-      {/* BITE_ALERT Iconic Stardew '!' Alert */}
-      {phase === 'BITE_ALERT' && (
-        <div className="pointer-events-none absolute inset-0 flex items-center justify-center p-4">
-          <div className="sdv-parchment relative flex flex-col items-center rounded-md px-6 py-4 text-center">
-            <span className="animate-pulse-ring pointer-events-none absolute inset-0 rounded-md border-4 border-amber-400" />
-            <div className="text-3xl font-black text-[#b45309]">!</div>
-            <div className="text-lg font-black text-[#3b1e0a]">ปลากินเบ็ด คลิกเลย!</div>
-            <div className="mt-2 h-2.5 w-40 overflow-hidden rounded-sm border-2 border-[#3a1c0a] bg-[#2a1508]">
+      {/* REELING Minigame HUD (Docked Left so player sees bobber & fish clearly) */}
+      {phase === 'REELING' && hookedFish && (
+        <div
+          className="pointer-events-auto absolute bottom-5 left-4 z-20 w-[290px] sm:w-[340px]"
+          onPointerDown={(e) => {
+            e.stopPropagation()
+            isHoldingRef.current = true
+          }}
+          onPointerUp={(e) => {
+            e.stopPropagation()
+            isHoldingRef.current = false
+          }}
+          onPointerCancel={() => {
+            isHoldingRef.current = false
+          }}
+          onPointerLeave={() => {
+            isHoldingRef.current = false
+          }}
+        >
+          <div className="sdv-parchment rounded-lg p-3 shadow-xl">
+            <div className="mb-1.5 flex items-center justify-between gap-2 text-xs font-black">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span
+                  className={`inline-flex items-center gap-1 rounded-sm border px-1.5 py-0.5 text-[10px] font-extrabold uppercase ${getTierBadgeClasses(
+                    hookedFish.tier,
+                    hookedFish.zoneId
+                  )}`}
+                >
+                  <Fish className="h-3 w-3" />
+                  {hookedFish.tier === 'apex'
+                    ? `⚡ ${getTierDisplayLabel(hookedFish.tier, hookedFish.zoneId)}!`
+                    : hookedFish.tier === 'legendary'
+                      ? '👑 LEGENDARY!'
+                      : getTierDisplayLabel(hookedFish.tier, hookedFish.zoneId)}
+                </span>
+                {hookedFish.isShiny && (
+                  <span className="inline-flex items-center gap-0.5 rounded-sm border border-amber-400 bg-amber-100 px-1.5 py-0.5 text-[10px] font-black text-amber-800">
+                    ✨ ประกายสีทองใต้น้ำ!
+                  </span>
+                )}
+              </div>
+              <span className="font-mono text-[11px] text-[#6b3a1e]">
+                ลึก {Math.max(1, Math.round(currentHookDepthMeters))}m · โซน {safeWidth}%
+              </span>
+            </div>
+
+            <div className="mb-1 flex items-center justify-between text-[11px] font-extrabold text-[#4a2610]">
+              <span>แรงตึงสาย</span>
+              <span className="font-mono text-[#15803d]">
+                ดึงขึ้น {Math.round(catchProgress)}%
+              </span>
+            </div>
+
+            {/* Tension Bar with Green Safe Zone */}
+            <div className="relative mb-2 h-5 w-full overflow-hidden rounded-sm border-2 border-[#3a1c0a] bg-[#241309]">
               <div
-                className="h-full bg-gradient-to-r from-rose-500 to-amber-300 transition-none"
-                style={{ width: `${biteTimeLeft * 100}%` }}
+                className="absolute inset-y-0 border-x-2 border-[#bbf7d0] bg-emerald-500/75"
+                style={{
+                  left: `${Math.max(0, safeCenter - safeWidth / 2)}%`,
+                  width: `${safeWidth}%`,
+                }}
+              />
+              <div
+                className="absolute top-0 bottom-0 w-1.5 -translate-x-1/2 rounded-xs bg-white shadow-[0_0_6px_rgba(255,255,255,0.95)] ring-1 ring-[#3a1c0a]"
+                style={{ left: `${tension}%` }}
               />
             </div>
-          </div>
-        </div>
-      )}
 
-      {/* REELING Docked Left Fishing Box (keeps underwater fish visible) */}
-      {phase === 'REELING' && hookedFish && (
-        <div className="pointer-events-none absolute top-1/2 left-3 w-64 -translate-y-1/2 sm:left-5 sm:w-72">
-          <div className="sdv-parchment space-y-2.5 rounded-md p-3">
-            {hookedFish.tier === 'apex' && (
-              <div className="flex items-center justify-center gap-1 rounded-sm border border-amber-400 bg-[#3a1c0a] px-2 py-1 text-[11px] font-extrabold text-amber-200">
-                <Sparkles className="h-3 w-3 text-amber-300" />
-                {getTierDisplayLabel('apex', zoneId)}! Safe Zone -50%
+            {/* Progress & Danger Bars */}
+            <div className="mb-2 grid grid-cols-2 gap-2">
+              <div>
+                <div className="mb-0.5 flex justify-between text-[10px] font-bold text-[#15803d]">
+                  <span>ความคืบหน้า</span>
+                  <span className="font-mono">{Math.round(catchProgress)}%</span>
+                </div>
+                <div className="h-2 w-full overflow-hidden rounded-full border border-[#3a1c0a] bg-[#2c180c]">
+                  <div
+                    className="h-full bg-emerald-500 transition-[width] duration-75"
+                    style={{ width: `${catchProgress}%` }}
+                  />
+                </div>
               </div>
-            )}
-            {dangerRatio > 0.25 && (
-              <div className="flex items-center justify-center gap-1 rounded-sm border border-rose-300 bg-rose-900 px-2 py-1 text-[11px] font-extrabold text-rose-100 animate-pulse">
-                <AlertTriangle className="h-3 w-3" />
-                {tension >= 50 ? 'ตึงเกิน! ปล่อยมือ' : 'หย่อนเกิน! กดค้าง'}
-              </div>
-            )}
-
-            <div>
-              <div className="mb-1 flex items-center justify-between text-[11px] font-extrabold">
-                <span className="text-[#166534]">
-                  ดึงขึ้น ({hookDepth.toFixed(1)}m)
-                </span>
-                <span className="font-mono">{Math.round(catchProgress)}%</span>
-              </div>
-              <div className="h-2.5 w-full overflow-hidden rounded-sm border-2 border-[#3a1c0a] bg-[#2a1508]">
-                <div
-                  className="h-full bg-gradient-to-r from-emerald-500 to-lime-400 transition-none"
-                  style={{ width: `${catchProgress}%` }}
-                />
+              <div>
+                <div className="mb-0.5 flex justify-between text-[10px] font-bold text-rose-700">
+                  <span>อันตราย</span>
+                  <span className="font-mono">{Math.round(dangerRatio * 100)}%</span>
+                </div>
+                <div className="h-2 w-full overflow-hidden rounded-full border border-[#3a1c0a] bg-[#2c180c]">
+                  <div
+                    className="h-full bg-rose-500 transition-[width] duration-75"
+                    style={{ width: `${Math.min(100, dangerRatio * 100)}%` }}
+                  />
+                </div>
               </div>
             </div>
 
-            <div>
-              <div className="mb-1 flex items-center justify-between text-[11px] font-extrabold">
-                <span>แรงตึงสาย</span>
-                <span
-                  className={`font-mono ${
-                    isTensionInSafe ? 'text-[#15803d]' : 'text-[#b91c1c]'
-                  }`}
-                >
-                  {isTensionInSafe ? 'SAFE' : 'DANGER'}
-                </span>
-              </div>
-              <div className="relative h-5 w-full overflow-hidden rounded-sm border-2 border-[#3a1c0a] bg-[#2a1508]">
-                <div className="absolute inset-y-0 left-0 w-[10%] bg-rose-500/35" />
-                <div className="absolute inset-y-0 right-0 w-[10%] bg-rose-500/35" />
-                <div
-                  className={`absolute inset-y-0 border-x-2 transition-colors ${
-                    isTensionInSafe
-                      ? 'border-emerald-300 bg-emerald-500/45'
-                      : 'border-amber-300 bg-amber-500/25'
-                  }`}
-                  style={{ left: `${safeMin}%`, width: `${activeSafeWidth}%` }}
-                />
-                <div
-                  className={`absolute top-0.5 bottom-0.5 w-2.5 -translate-x-1/2 border border-[#3a1c0a] ${
-                    isTensionInSafe ? 'bg-[#fef9c3]' : 'bg-rose-400'
-                  }`}
-                  style={{ left: `${tension}%` }}
-                />
-              </div>
-              <div className="mt-1 text-[10px] font-bold text-[#6b3a1e]">
-                กดคลิก/แตะค้าง = ตึงขึ้น · ปล่อย = หย่อน
-              </div>
+            <div className="flex items-center justify-between gap-2 text-[10px] font-bold text-[#6b3a1e]">
+              <span>กดค้าง (คลิก / แตะ / F) เลี้ยงให้อยู่ในแถบเขียว</span>
+              {TIER_SPECS[hookedFish.tier].safeZoneDriftSpeed > 0 && (
+                <span className="text-amber-700">แถบขยับ!</span>
+              )}
             </div>
           </div>
         </div>
       )}
 
-      {/* MISSED / ESCAPED Compact Parchment Card */}
-      {(phase === 'MISSED' || phase === 'ESCAPED') && (
-        <div className="pointer-events-none absolute inset-0 flex items-center justify-center bg-black/25 p-4">
-          <div className="sdv-parchment max-w-xs rounded-md p-4 text-center">
-            <h3 className="text-base font-black text-[#3b1e0a]">
-              {phase === 'MISSED' ? 'พลาดจังหวะ' : 'ปลาหลุดไปแล้ว'}
-            </h3>
-            <p className="mt-1 text-xs font-semibold text-[#6b3a1e]">{failReason}</p>
-            <p className="mt-2.5 text-[11px] font-extrabold text-[#166534]">
-              คลิกผืนน้ำค้าง (หรือกด F) เพื่อเหวี่ยงใหม่
-            </p>
+      {/* ESCAPED Feedback Card */}
+      {phase === 'ESCAPED' && (
+        <div
+          className="pointer-events-auto absolute bottom-5 left-4 z-20"
+          onPointerDown={(e) => e.stopPropagation()}
+        >
+          <div className="sdv-parchment flex items-center gap-3 rounded-lg border-rose-500 px-3.5 py-2.5 shadow-xl">
+            <AlertTriangle className="h-5 w-5 shrink-0 text-rose-600" />
+            <div>
+              <p className="text-xs font-black text-rose-800">ปลาหลุดไปแล้ว!</p>
+              <p className="text-[11px] font-bold text-[#5c3018]">
+                {escapeReason || 'ดึงไม่ทัน ปลาสะบัดหลุด'}
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => executeCast(DEPTH_BALANCE.autoWalkChargeRatio)}
+              className="sdv-btn sdv-btn-gold cursor-pointer rounded-sm px-2.5 py-1.5 text-xs font-black"
+            >
+              เหวี่ยงใหม่ (F)
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Quick Auto-Sell Feed Pill */}
+      {lastRollBanner && lastBannerSpecies && (phase === 'IDLE' || phase === 'ESCAPED') && (
+        <div className="pointer-events-none absolute bottom-14 left-1/2 -translate-x-1/2">
+          <div className="sdv-parchment flex items-center gap-2 rounded-md px-3.5 py-1.5 text-xs font-black">
+            <span
+              className={`rounded-sm border px-1.5 py-0.5 text-[10px] font-extrabold uppercase ${getTierBadgeClasses(
+                lastRollBanner.fish.tier,
+                lastRollBanner.fish.zoneId
+              )}`}
+            >
+              {getTierDisplayLabel(lastRollBanner.fish.tier, lastRollBanner.fish.zoneId)}
+            </span>
+            <span>{lastBannerSpecies.thaiName}</span>
+            <span className="font-mono text-[#6b3a1e]">
+              ({formatOdds(lastRollBanner.fish.displayOdds)})
+            </span>
+            <span className="font-mono text-[#15803d]">
+              Auto-Sold +{lastRollBanner.soldGold}G
+            </span>
           </div>
         </div>
       )}

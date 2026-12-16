@@ -1,19 +1,34 @@
 import { useEffect, useRef, type PointerEvent as ReactPointerEvent } from 'react'
 import {
-  LANDMARKS,
-  MAX_DEPTH_METERS,
+  drawBaitShopLandmark,
+  drawFerryLandmark,
+  drawFishingSpotMarker,
+  drawMarketLandmark,
+  drawRodShopLandmark,
+} from '../canvas/landmarks'
+import { drawPlayerAndFishing } from '../canvas/playerFishing'
+import {
+  drawBoardwalkDeck,
+  drawKelp,
+  drawParchmentPrompt,
+  drawPierPilings,
+  drawShadedCloud,
+  getFerryBoatPosition,
+  type FerryAnimationState,
+} from '../canvas/primitives'
+import { DEPTH_BALANCE } from '../data/balance'
+import {
+  CAST_TARGET_X,
+  LANDMARK_BY_ID,
   UNDERWATER_DEPTH_PX,
   WATER_START_X,
   WORLD_WIDTH,
   type LandmarkId,
 } from '../data/world'
+import { preloadWorldAssets } from '../engine/worldAssets'
 import type { FishingPhase, RarityTier, ZoneId } from '../types/game'
 
-export interface FerryAnimationState {
-  active: boolean
-  progress: number
-  targetZone: ZoneId
-}
+export type { FerryAnimationState }
 
 interface WorldCanvasProps {
   zoneId: ZoneId
@@ -23,12 +38,13 @@ interface WorldCanvasProps {
   isWalking: boolean
   nearbyLandmarkId: LandmarkId | null
   phase: FishingPhase
-  castDepth: number
-  maxDepth: number
   castProgress: number
   catchAnimProgress: number
-  hookDepth: number
+  chargeRatio: number
+  currentHookDepthMeters: number
   tension: number
+  hookedSpeciesId: string | null
+  hookedIsShiny: boolean
   hookedTier: RarityTier | null
   hookedColor: string | null
   rodColor: string
@@ -65,8 +81,6 @@ interface AmbientFish {
   alpha: number
 }
 
-const OUTLINE = '#231107'
-
 export function WorldCanvas({
   zoneId,
   playerX,
@@ -75,12 +89,13 @@ export function WorldCanvas({
   isWalking,
   nearbyLandmarkId,
   phase,
-  castDepth,
-  maxDepth,
   castProgress,
   catchAnimProgress,
-  hookDepth,
+  chargeRatio,
+  currentHookDepthMeters,
   tension,
+  hookedSpeciesId,
+  hookedIsShiny,
   hookedTier,
   hookedColor,
   rodColor,
@@ -101,12 +116,13 @@ export function WorldCanvas({
     isWalking,
     nearbyLandmarkId,
     phase,
-    castDepth,
-    maxDepth,
     castProgress,
     catchAnimProgress,
-    hookDepth,
+    chargeRatio,
+    currentHookDepthMeters,
     tension,
+    hookedSpeciesId,
+    hookedIsShiny,
     hookedTier,
     hookedColor,
     rodColor,
@@ -122,18 +138,23 @@ export function WorldCanvas({
       isWalking,
       nearbyLandmarkId,
       phase,
-      castDepth,
-      maxDepth,
       castProgress,
       catchAnimProgress,
-      hookDepth,
+      chargeRatio,
+      currentHookDepthMeters,
       tension,
+      hookedSpeciesId,
+      hookedIsShiny,
       hookedTier,
       hookedColor,
       rodColor,
       ferryAnim,
     }
   })
+
+  useEffect(() => {
+    preloadWorldAssets()
+  }, [])
 
   useEffect(() => {
     const canvas = canvasRef.current
@@ -203,12 +224,13 @@ export function WorldCanvas({
         isWalking: curWalking,
         nearbyLandmarkId: curNearby,
         phase: curPhase,
-        castDepth: curDepth,
-        maxDepth: curMaxDepth,
         castProgress: curCastProg,
         catchAnimProgress: curCatchAnimProg,
-        hookDepth: curHookDepth,
+        chargeRatio: curChargeRatio,
+        currentHookDepthMeters: curHookDepth,
         tension: curTension,
+        hookedSpeciesId: curSpeciesId,
+        hookedIsShiny: curIsShiny,
         hookedTier: curTier,
         hookedColor: curHookColor,
         rodColor: curRodColor,
@@ -218,14 +240,15 @@ export function WorldCanvas({
       const isKub = curZone === 'kub-river'
       const waterlineY = Math.round(Math.min(h * 0.56, 440))
       const dockTopY = waterlineY - 16
-      const totalWorldHeight = waterlineY + UNDERWATER_DEPTH_PX + 70
+      const totalWorldHeight = Math.max(h, waterlineY + UNDERWATER_DEPTH_PX + 40)
 
-      if (prevPhase === 'CASTING_ANIM' && curPhase === 'WAITING_BITE') {
-        spawnSplash(WATER_START_X + 165, waterlineY, 18)
-      } else if (prevPhase === 'WAITING_BITE' && curPhase === 'BITE_ALERT') {
-        spawnSplash(WATER_START_X + 165, waterlineY, 10)
-      } else if (prevPhase === 'REELING' && curPhase === 'CAUGHT_ANIM') {
-        spawnSplash(WATER_START_X + 165, waterlineY, 24)
+      if (prevPhase === 'CASTING_ANIM' && curPhase === 'ROLLING') {
+        spawnSplash(CAST_TARGET_X, waterlineY, 18)
+      } else if (
+        (prevPhase === 'ROLLING' || prevPhase === 'REELING') &&
+        curPhase === 'CAUGHT_ANIM'
+      ) {
+        spawnSplash(CAST_TARGET_X, waterlineY, 24)
       }
       if (prevPlayerY > 2 && curPlayerY === 0) {
         spawnSplash(curPlayerX, dockTopY, 6)
@@ -249,10 +272,9 @@ export function WorldCanvas({
       const maxCamX = Math.max(0, WORLD_WIDTH - w)
       const maxCamY = Math.max(0, totalWorldHeight - h)
       const fishingLocked =
-        curPhase === 'CHARGING_CAST' ||
+        curPhase === 'CHARGING' ||
         curPhase === 'CASTING_ANIM' ||
-        curPhase === 'WAITING_BITE' ||
-        curPhase === 'BITE_ALERT' ||
+        curPhase === 'ROLLING' ||
         curPhase === 'REELING' ||
         curPhase === 'CAUGHT_ANIM'
 
@@ -264,15 +286,15 @@ export function WorldCanvas({
           ? maxCamX
           : Math.max(0, Math.min(maxCamX, curPlayerX - w * 0.45))
 
-      const isUnderwaterCam =
-        curPhase === 'WAITING_BITE' ||
-        curPhase === 'BITE_ALERT' ||
-        curPhase === 'REELING'
-      const hookWorldY =
-        waterlineY + (curHookDepth / MAX_DEPTH_METERS) * UNDERWATER_DEPTH_PX
-      const targetCamY = isUnderwaterCam
-        ? Math.max(0, Math.min(maxCamY, hookWorldY - h * 0.56))
-        : 0
+      let targetCamY = 0
+      if (!curFerry?.active && (curPhase === 'ROLLING' || curPhase === 'REELING')) {
+        const depthFrac = Math.max(
+          0,
+          Math.min(1, curHookDepth / DEPTH_BALANCE.maxDepthMeters)
+        )
+        const hookWorldY = waterlineY + 38 + depthFrac * (UNDERWATER_DEPTH_PX - 95)
+        targetCamY = Math.max(0, Math.min(maxCamY, hookWorldY - h * 0.58))
+      }
 
       if (!initializedCamera) {
         cameraXRef.current = targetCamX
@@ -283,7 +305,7 @@ export function WorldCanvas({
         cameraYRef.current = 0
       } else {
         cameraXRef.current += (targetCamX - cameraXRef.current) * Math.min(1, dt * 8)
-        cameraYRef.current += (targetCamY - cameraYRef.current) * Math.min(1, dt * 5.2)
+        cameraYRef.current += (targetCamY - cameraYRef.current) * Math.min(1, dt * 5.5)
       }
 
       const camX = Math.round(cameraXRef.current)
@@ -378,7 +400,7 @@ export function WorldCanvas({
             ctx.fill()
           }
 
-          const chediX = 795
+          const chediX = 960
           ctx.fillStyle = '#eab308'
           ctx.strokeStyle = '#854d0e'
           ctx.lineWidth = 1.5
@@ -530,50 +552,34 @@ export function WorldCanvas({
       }
       ctx.restore()
 
-      // Depth guide lines & right-side Depth Ruler (10m..100m, 6 levels)
-      ctx.save()
-      ctx.font = '700 11px ui-monospace, monospace'
-      ctx.textAlign = 'right'
-      const depthBands = [
-        { d: 10, label: '10m · Lv.1' },
-        { d: 20, label: '20m · Lv.2' },
-        { d: 35, label: '35m · Lv.3' },
-        { d: 55, label: '55m · Lv.4' },
-        { d: 80, label: '80m · Lv.5' },
-        { d: 100, label: '100m · Lv.6' },
+      // Underwater depth strata guides (10m..100m) along open water right margin
+      const depthMarkers = [
+        { meters: 10, label: '10m น้ำตื้น' },
+        { meters: 25, label: '25m น้ำกลาง' },
+        { meters: 50, label: '50m น้ำลึก' },
+        { meters: 75, label: '75m ร่องลึก' },
+        { meters: 100, label: '100m เหวใต้ทะเล' },
       ]
-      for (const band of depthBands) {
-        const y = waterlineY + (band.d / MAX_DEPTH_METERS) * UNDERWATER_DEPTH_PX
-        const unlocked = band.d <= curMaxDepth
-        ctx.strokeStyle = unlocked
-          ? 'rgba(254, 243, 199, 0.32)'
-          : 'rgba(148, 163, 184, 0.14)'
-        ctx.setLineDash([6, 6])
+      ctx.save()
+      ctx.font = 'bold 11px ui-monospace, SFMono-Regular, monospace'
+      ctx.textAlign = 'right'
+      for (const dm of depthMarkers) {
+        const y =
+          waterlineY +
+          38 +
+          (dm.meters / DEPTH_BALANCE.maxDepthMeters) * (UNDERWATER_DEPTH_PX - 95)
+        ctx.strokeStyle = 'rgba(226, 232, 240, 0.14)'
+        ctx.setLineDash([6, 8])
+        ctx.lineWidth = 1
         ctx.beginPath()
-        ctx.moveTo(WATER_START_X + 12, y)
+        ctx.moveTo(WATER_START_X + 20, y)
         ctx.lineTo(WORLD_WIDTH - 12, y)
         ctx.stroke()
-
-        ctx.fillStyle = unlocked ? '#fef08a' : 'rgba(203, 213, 225, 0.45)'
-        ctx.fillText(band.label, WORLD_WIDTH - 12, y - 5)
+        ctx.setLineDash([])
+        ctx.fillStyle = 'rgba(226, 232, 240, 0.45)'
+        ctx.fillText(dm.label, WORLD_WIDTH - 14, y - 5)
       }
       ctx.restore()
-
-      if (isUnderwaterCam) {
-        ctx.save()
-        const markerX = WORLD_WIDTH - 6
-        ctx.fillStyle = '#fbbf24'
-        ctx.strokeStyle = OUTLINE
-        ctx.lineWidth = 1.5
-        ctx.beginPath()
-        ctx.moveTo(markerX, hookWorldY)
-        ctx.lineTo(markerX - 10, hookWorldY - 6)
-        ctx.lineTo(markerX - 10, hookWorldY + 6)
-        ctx.closePath()
-        ctx.fill()
-        ctx.stroke()
-        ctx.restore()
-      }
 
       // 3. Pier Pilings submerged in water (drawn behind surface wave)
       drawPierPilings(ctx, dockTopY, waterlineY, isKub)
@@ -595,14 +601,32 @@ export function WorldCanvas({
       drawBoardwalkDeck(ctx, dockTopY, isKub, t)
 
       // 6. Handcrafted Timber Shops & NPCs + Floating Ferry Sailboat
-      drawBaitShopLandmark(ctx, 295, dockTopY, curNearby === 'bait-shop')
-      drawRodShopLandmark(ctx, 485, dockTopY, t, curNearby === 'rod-shop')
-      drawMarketLandmark(ctx, 665, dockTopY, curNearby === 'market')
-      drawFishingSpotMarker(ctx, 820, dockTopY, isKub, t, curNearby === 'fishing-spot')
+      drawBaitShopLandmark(
+        ctx,
+        LANDMARK_BY_ID['bait-shop'].x,
+        dockTopY,
+        curNearby === 'bait-shop'
+      )
+      drawRodShopLandmark(
+        ctx,
+        LANDMARK_BY_ID['rod-shop'].x,
+        dockTopY,
+        t,
+        curNearby === 'rod-shop'
+      )
+      drawMarketLandmark(ctx, LANDMARK_BY_ID.market.x, dockTopY, curNearby === 'market')
+      drawFishingSpotMarker(
+        ctx,
+        LANDMARK_BY_ID['fishing-spot'].x,
+        dockTopY,
+        isKub,
+        t,
+        curNearby === 'fishing-spot'
+      )
 
       // Render ferry sailboat (sailing rightward or moored at dock)
       drawFerryLandmark(ctx, {
-        dockX: 125,
+        dockX: LANDMARK_BY_ID.ferry.x,
         boatX: ferryBoatPos.boatX,
         dockTopY,
         waterlineY,
@@ -615,9 +639,9 @@ export function WorldCanvas({
 
       // Floating prompt above nearby landmark (hidden while sailing)
       if (curNearby && curPhase === 'IDLE' && !curFerry?.active) {
-        const lm = LANDMARKS.find((l) => l.id === curNearby)
+        const lm = LANDMARK_BY_ID[curNearby]
         if (lm) {
-          const badgeY = lm.id === 'fishing-spot' ? dockTopY - 96 : dockTopY - 128
+          const badgeY = lm.id === 'fishing-spot' ? dockTopY - 104 : dockTopY - 160
           drawParchmentPrompt(ctx, lm.x, badgeY + Math.sin(t * 4) * 2, lm.promptHint)
         }
       }
@@ -634,12 +658,13 @@ export function WorldCanvas({
           isWalking: false,
           isKub,
           phase: 'IDLE',
-          castDepth: curDepth,
-          maxDepth: curMaxDepth,
           castProgress: 0,
           catchAnimProgress: 0,
-          hookDepth: 0,
+          chargeRatio: 0,
+          currentHookDepthMeters: 0,
           tension: 50,
+          hookedSpeciesId: null,
+          hookedIsShiny: false,
           hookedTier: null,
           hookedColor: null,
           rodColor: curRodColor,
@@ -656,12 +681,13 @@ export function WorldCanvas({
           isWalking: curWalking,
           isKub,
           phase: curPhase,
-          castDepth: curDepth,
-          maxDepth: curMaxDepth,
           castProgress: curCastProg,
           catchAnimProgress: curCatchAnimProg,
-          hookDepth: curHookDepth,
+          chargeRatio: curChargeRatio,
+          currentHookDepthMeters: curHookDepth,
           tension: curTension,
+          hookedSpeciesId: curSpeciesId,
+          hookedIsShiny: curIsShiny,
           hookedTier: curTier,
           hookedColor: curHookColor,
           rodColor: curRodColor,
@@ -736,861 +762,4 @@ export function WorldCanvas({
       aria-label="2D Stardew Fishing World"
     />
   )
-}
-
-function getFerryBoatPosition(ferryAnim: FerryAnimationState | null): {
-  boatX: number
-  sailDir: 'left' | 'right'
-} {
-  const dockBoatX = 105
-  const exitRightX = 1420
-  const enterLeftX = -160
-  if (!ferryAnim || !ferryAnim.active) {
-    return { boatX: dockBoatX, sailDir: 'right' }
-  }
-  const p = ferryAnim.progress
-  if (p <= 0.5) {
-    const tOut = p / 0.5
-    const eased = tOut * (0.45 + 0.55 * tOut)
-    return {
-      boatX: dockBoatX + (exitRightX - dockBoatX) * eased,
-      sailDir: 'right',
-    }
-  }
-  const tIn = (p - 0.5) / 0.5
-  const eased = 1 - (1 - tIn) * (1 - tIn)
-  return {
-    boatX: enterLeftX + (dockBoatX - enterLeftX) * eased,
-    sailDir: 'right',
-  }
-}
-
-function drawOutlinedRect(
-  ctx: CanvasRenderingContext2D,
-  x: number,
-  y: number,
-  w: number,
-  h: number,
-  fill: string,
-  lineWidth = 2
-) {
-  ctx.fillStyle = fill
-  ctx.fillRect(x, y, w, h)
-  ctx.strokeStyle = OUTLINE
-  ctx.lineWidth = lineWidth
-  ctx.strokeRect(x, y, w, h)
-}
-
-function drawShadedCloud(
-  ctx: CanvasRenderingContext2D,
-  x: number,
-  y: number,
-  isKub: boolean
-) {
-  ctx.save()
-  ctx.fillStyle = isKub ? '#d5ebf7' : '#9f78c7'
-  ctx.beginPath()
-  ctx.arc(x + 2, y + 4, 15, 0, Math.PI * 2)
-  ctx.arc(x + 18, y + 1, 19, 0, Math.PI * 2)
-  ctx.arc(x + 36, y + 4, 14, 0, Math.PI * 2)
-  ctx.fill()
-
-  ctx.fillStyle = isKub ? '#fffdf5' : '#e9d5ff'
-  ctx.beginPath()
-  ctx.arc(x, y, 15, 0, Math.PI * 2)
-  ctx.arc(x + 16, y - 3, 19, 0, Math.PI * 2)
-  ctx.arc(x + 34, y, 14, 0, Math.PI * 2)
-  ctx.fill()
-  ctx.restore()
-}
-
-function drawPierPilings(
-  ctx: CanvasRenderingContext2D,
-  dockTopY: number,
-  waterlineY: number,
-  isKub: boolean
-) {
-  ctx.save()
-  const pilingHeight = 135
-  for (let px = 45; px <= WATER_START_X - 15; px += 85) {
-    drawOutlinedRect(ctx, px, dockTopY + 12, 12, pilingHeight, '#4a2813')
-    ctx.fillStyle = '#6b3b1e'
-    ctx.fillRect(px + 2, dockTopY + 14, 4, pilingHeight - 4)
-
-    // Diagonal cross-brace timber
-    ctx.strokeStyle = '#3d200e'
-    ctx.lineWidth = 3
-    ctx.beginPath()
-    ctx.moveTo(px + 12, dockTopY + 18)
-    ctx.lineTo(px + 48, dockTopY + 52)
-    ctx.stroke()
-
-    // Water tint over submerged lower piling below waterlineY
-    const subY = waterlineY + 1
-    const subH = dockTopY + 12 + pilingHeight - subY
-    if (subH > 0) {
-      ctx.fillStyle = isKub ? 'rgba(15, 118, 110, 0.45)' : 'rgba(25, 84, 156, 0.45)'
-      ctx.fillRect(px - 1, subY, 14, subH)
-    }
-
-    // Waterline ripple ring around piling
-    ctx.strokeStyle = isKub ? 'rgba(220, 252, 231, 0.48)' : 'rgba(165, 243, 252, 0.48)'
-    ctx.lineWidth = 1.5
-    ctx.beginPath()
-    ctx.ellipse(px + 6, waterlineY + 2, 12, 3, 0, 0, Math.PI * 2)
-    ctx.stroke()
-  }
-  ctx.restore()
-}
-
-function drawBoardwalkDeck(
-  ctx: CanvasRenderingContext2D,
-  dockTopY: number,
-  isKub: boolean,
-  t: number
-) {
-  ctx.save()
-  drawOutlinedRect(ctx, 0, dockTopY, WATER_START_X, 15, '#a86532', 2)
-  ctx.fillStyle = '#cf8c52'
-  ctx.fillRect(2, dockTopY + 2, WATER_START_X - 4, 4)
-  ctx.fillStyle = '#6e3b1b'
-  ctx.fillRect(2, dockTopY + 10, WATER_START_X - 4, 4)
-
-  for (let x = 22; x < WATER_START_X; x += 22) {
-    ctx.fillStyle = OUTLINE
-    ctx.fillRect(x, dockTopY + 1, 1.5, 13)
-    ctx.fillStyle = '#3a1c0a'
-    ctx.fillRect(x - 5, dockTopY + 4, 2, 2)
-    ctx.fillRect(x - 5, dockTopY + 9, 2, 2)
-  }
-
-  for (let px = 60; px <= WATER_START_X - 30; px += 170) {
-    drawOutlinedRect(ctx, px - 3, dockTopY - 38, 6, 38, '#582e15')
-    drawOutlinedRect(ctx, px - 3, dockTopY - 38, 15, 4, '#582e15')
-    const sway = Math.sin(t * 2.2 + px) * 1.5
-    const lx = px + 9 + sway
-    const ly = dockTopY - 29
-
-    ctx.fillStyle = isKub ? 'rgba(253, 224, 71, 0.28)' : 'rgba(34, 211, 238, 0.28)'
-    ctx.beginPath()
-    ctx.arc(lx, ly, 18, 0, Math.PI * 2)
-    ctx.fill()
-
-    drawOutlinedRect(ctx, lx - 4, ly - 5, 8, 10, isKub ? '#fef08a' : '#67e8f9', 1.5)
-  }
-  ctx.restore()
-}
-
-function drawKelp(
-  ctx: CanvasRenderingContext2D,
-  x: number,
-  baseY: number,
-  t: number,
-  color: string,
-  upright = false
-) {
-  ctx.save()
-  ctx.strokeStyle = color
-  ctx.lineWidth = 4
-  ctx.lineCap = 'round'
-  ctx.globalAlpha = 0.65
-  const sway = Math.sin(t * 2.2 + x * 0.05) * 9
-  ctx.beginPath()
-  ctx.moveTo(x, baseY)
-  if (upright) {
-    ctx.quadraticCurveTo(x + sway, baseY - 26, x + sway * 1.4, baseY - 52)
-  } else {
-    ctx.quadraticCurveTo(x + 18 + sway, baseY - 16, x + 28 + sway * 1.2, baseY - 40)
-  }
-  ctx.stroke()
-  ctx.restore()
-}
-
-function drawParchmentPrompt(
-  ctx: CanvasRenderingContext2D,
-  x: number,
-  y: number,
-  text: string
-) {
-  ctx.save()
-  ctx.font = '800 11px ui-sans-serif, system-ui, sans-serif'
-  const textW = ctx.measureText(text).width
-  const boxW = textW + 20
-  const boxH = 25
-  const rx = Math.round(Math.max(12, Math.min(WORLD_WIDTH - boxW - 12, x - boxW / 2)))
-  const ry = Math.round(y)
-
-  ctx.fillStyle = '#3a1c0a'
-  roundRect(ctx, rx + 2, ry + 2, boxW, boxH, 5)
-  ctx.fill()
-
-  ctx.fillStyle = '#faeccb'
-  ctx.strokeStyle = OUTLINE
-  ctx.lineWidth = 2
-  roundRect(ctx, rx, ry, boxW, boxH, 5)
-  ctx.fill()
-  ctx.stroke()
-
-  ctx.fillStyle = '#3b1e0a'
-  ctx.textAlign = 'center'
-  ctx.textBaseline = 'middle'
-  ctx.fillText(text, rx + boxW / 2, ry + boxH / 2 + 0.5)
-  ctx.restore()
-}
-
-function drawShopSign(
-  ctx: CanvasRenderingContext2D,
-  x: number,
-  y: number,
-  label: string,
-  highlighted: boolean
-) {
-  ctx.save()
-  ctx.font = '800 11px ui-sans-serif, system-ui, sans-serif'
-  const w = Math.max(82, ctx.measureText(label).width + 18)
-  const rx = Math.round(x - w / 2)
-  const ry = Math.round(y)
-
-  ctx.fillStyle = highlighted ? '#ffd966' : '#f7e4bc'
-  ctx.strokeStyle = OUTLINE
-  ctx.lineWidth = highlighted ? 2.5 : 2
-  roundRect(ctx, rx, ry, w, 21, 4)
-  ctx.fill()
-  ctx.stroke()
-
-  ctx.fillStyle = '#3b1e0a'
-  ctx.textAlign = 'center'
-  ctx.textBaseline = 'middle'
-  ctx.fillText(label, x, ry + 11)
-  ctx.restore()
-}
-
-function drawOutlinedNpc(
-  ctx: CanvasRenderingContext2D,
-  x: number,
-  dockTopY: number,
-  shirtColor: string,
-  hatColor: string,
-  apron = false
-) {
-  ctx.save()
-  drawOutlinedRect(ctx, x - 5, dockTopY - 6, 4, 6, '#3a1c0a', 1.5)
-  drawOutlinedRect(ctx, x + 1, dockTopY - 6, 4, 6, '#3a1c0a', 1.5)
-  drawOutlinedRect(ctx, x - 7, dockTopY - 25, 14, 19, shirtColor, 1.8)
-  if (apron) {
-    drawOutlinedRect(ctx, x - 5, dockTopY - 20, 10, 14, '#78350f', 1.5)
-  }
-  ctx.fillStyle = '#fde68a'
-  ctx.strokeStyle = OUTLINE
-  ctx.lineWidth = 1.8
-  ctx.beginPath()
-  ctx.arc(x, dockTopY - 32, 6.8, 0, Math.PI * 2)
-  ctx.fill()
-  ctx.stroke()
-  ctx.fillStyle = OUTLINE
-  ctx.fillRect(x - 3, dockTopY - 33, 1.5, 2)
-  ctx.fillRect(x + 1.5, dockTopY - 33, 1.5, 2)
-  drawOutlinedRect(ctx, x - 9, dockTopY - 39, 18, 4, hatColor, 1.5)
-  drawOutlinedRect(ctx, x - 6, dockTopY - 44, 12, 5, hatColor, 1.5)
-  ctx.restore()
-}
-
-function drawFerryLandmark(
-  ctx: CanvasRenderingContext2D,
-  opts: {
-    dockX: number
-    boatX: number
-    dockTopY: number
-    waterlineY: number
-    isKub: boolean
-    t: number
-    highlighted: boolean
-    isSailing: boolean
-    sailDir: 'left' | 'right'
-  }
-) {
-  const {
-    dockX,
-    boatX,
-    dockTopY,
-    waterlineY,
-    isKub,
-    t,
-    highlighted,
-    isSailing,
-    sailDir,
-  } = opts
-  ctx.save()
-
-  // Pier bollard & dock sign stay on the boardwalk
-  drawOutlinedRect(ctx, dockX + 34, dockTopY - 14, 8, 14, '#582e15', 1.5)
-  drawShopSign(ctx, dockX, dockTopY - 96, 'เรือข้ามโซน', highlighted)
-
-  // Sailboat floats naturally on the water at waterlineY (and sails horizontally!)
-  const bob = Math.sin(t * (isSailing ? 4.5 : 2.2)) * (isSailing ? 2.5 : 2)
-  const hullY = waterlineY + bob
-
-  // Trailing water wake foam while sailing
-  if (isSailing) {
-    const wakeDir = sailDir === 'left' ? 1 : -1
-    ctx.strokeStyle = 'rgba(255, 255, 255, 0.72)'
-    ctx.lineWidth = 2.5
-    ctx.beginPath()
-    ctx.moveTo(boatX + wakeDir * 32, waterlineY + 2)
-    ctx.lineTo(boatX + wakeDir * 78, waterlineY + 3)
-    ctx.moveTo(boatX + wakeDir * 36, waterlineY + 7)
-    ctx.lineTo(boatX + wakeDir * 66, waterlineY + 8)
-    ctx.stroke()
-  } else {
-    // Gentle moored ripple around hull
-    ctx.strokeStyle = 'rgba(255, 255, 255, 0.35)'
-    ctx.lineWidth = 1.6
-    ctx.beginPath()
-    ctx.ellipse(boatX, waterlineY + 5, 44, 5, 0, 0, Math.PI * 2)
-    ctx.stroke()
-  }
-
-  // Planked sailboat hull floating on water
-  ctx.fillStyle = isKub ? '#15803d' : '#7e22ce'
-  ctx.strokeStyle = OUTLINE
-  ctx.lineWidth = 2
-  ctx.beginPath()
-  ctx.moveTo(boatX - 44, hullY - 12)
-  ctx.lineTo(boatX + 44, hullY - 12)
-  ctx.lineTo(boatX + 31, hullY + 7)
-  ctx.lineTo(boatX - 33, hullY + 7)
-  ctx.closePath()
-  ctx.fill()
-  ctx.stroke()
-
-  ctx.fillStyle = '#fef3c7'
-  ctx.fillRect(boatX - 36, hullY - 8, 72, 3)
-
-  // Mast & Sail
-  drawOutlinedRect(ctx, boatX - 2, hullY - 66, 5, 54, '#78350f', 1.5)
-  ctx.fillStyle = isKub ? '#4ade80' : '#c084fc'
-  ctx.beginPath()
-  if (sailDir === 'left') {
-    ctx.moveTo(boatX - 2, hullY - 63)
-    ctx.lineTo(boatX - 38, hullY - 44)
-    ctx.lineTo(boatX - 2, hullY - 26)
-  } else {
-    ctx.moveTo(boatX + 3, hullY - 63)
-    ctx.lineTo(boatX + 40, hullY - 44)
-    ctx.lineTo(boatX + 3, hullY - 26)
-  }
-  ctx.closePath()
-  ctx.fill()
-  ctx.stroke()
-
-  // Sailor NPC aboard the boat
-  drawOutlinedNpc(ctx, boatX - 18, hullY - 12, '#0284c7', '#f8fafc')
-
-  ctx.restore()
-}
-
-function drawBaitShopLandmark(
-  ctx: CanvasRenderingContext2D,
-  x: number,
-  dockTopY: number,
-  highlighted: boolean
-) {
-  ctx.save()
-  drawOutlinedRect(ctx, x - 48, dockTopY - 64, 96, 64, '#8c5128', 2)
-  drawOutlinedRect(ctx, x - 40, dockTopY - 56, 80, 26, '#fff4d8', 2)
-  drawOutlinedRect(ctx, x - 52, dockTopY - 27, 104, 8, '#5c3216', 2)
-
-  for (let i = 0; i < 6; i++) {
-    drawOutlinedRect(
-      ctx,
-      x - 52 + i * 17.3,
-      dockTopY - 76,
-      17.3,
-      15,
-      i % 2 === 0 ? '#dc2626' : '#fef3c7',
-      1.8
-    )
-  }
-
-  drawOutlinedRect(ctx, x - 36, dockTopY - 16, 15, 16, '#d97706', 1.8)
-  drawOutlinedRect(ctx, x + 21, dockTopY - 16, 15, 16, '#0284c7', 1.8)
-
-  drawOutlinedNpc(ctx, x, dockTopY - 27, '#ea580c', '#fde047')
-  drawShopSign(ctx, x, dockTopY - 102, 'ร้านเหยื่อ', highlighted)
-  ctx.restore()
-}
-
-function drawRodShopLandmark(
-  ctx: CanvasRenderingContext2D,
-  x: number,
-  dockTopY: number,
-  t: number,
-  highlighted: boolean
-) {
-  ctx.save()
-  drawOutlinedRect(ctx, x + 22, dockTopY - 96, 12, 26, '#475569', 2)
-  const smokeOffset = (t * 14) % 24
-  ctx.fillStyle = `rgba(241, 245, 249, ${0.65 - smokeOffset / 40})`
-  ctx.beginPath()
-  ctx.arc(x + 28, dockTopY - 102 - smokeOffset, 5 + smokeOffset * 0.2, 0, Math.PI * 2)
-  ctx.fill()
-
-  drawOutlinedRect(ctx, x - 48, dockTopY - 68, 96, 68, '#7c4824', 2)
-  drawOutlinedRect(ctx, x - 48, dockTopY - 18, 96, 18, '#64748b', 2)
-
-  ctx.fillStyle = '#b45309'
-  ctx.strokeStyle = OUTLINE
-  ctx.lineWidth = 2
-  ctx.beginPath()
-  ctx.moveTo(x - 56, dockTopY - 66)
-  ctx.lineTo(x, dockTopY - 92)
-  ctx.lineTo(x + 56, dockTopY - 66)
-  ctx.closePath()
-  ctx.fill()
-  ctx.stroke()
-
-  drawOutlinedRect(ctx, x - 38, dockTopY - 38, 22, 20, '#1e293b', 1.8)
-  ctx.fillStyle = '#f97316'
-  ctx.fillRect(x - 34, dockTopY - 28, 14, 8)
-  ctx.fillStyle = '#fde047'
-  ctx.fillRect(x - 31, dockTopY - 25, 8, 5)
-
-  const rodColors = ['#f59e0b', '#38bdf8', '#fde047']
-  for (let i = 0; i < 3; i++) {
-    ctx.strokeStyle = rodColors[i]
-    ctx.lineWidth = 2.5
-    ctx.beginPath()
-    ctx.moveTo(x - 8 + i * 9, dockTopY - 6)
-    ctx.lineTo(x - 2 + i * 9, dockTopY - 46)
-    ctx.stroke()
-  }
-
-  drawOutlinedRect(ctx, x + 22, dockTopY - 12, 18, 12, '#334155', 1.8)
-
-  drawOutlinedNpc(ctx, x + 10, dockTopY, '#0284c7', '#cbd5e1', true)
-  drawShopSign(ctx, x, dockTopY - 112, 'ร้านช่างเบ็ด', highlighted)
-  ctx.restore()
-}
-
-function drawMarketLandmark(
-  ctx: CanvasRenderingContext2D,
-  x: number,
-  dockTopY: number,
-  highlighted: boolean
-) {
-  ctx.save()
-  drawOutlinedRect(ctx, x - 46, dockTopY - 62, 92, 62, '#713f12', 2)
-  drawOutlinedRect(ctx, x - 52, dockTopY - 74, 104, 14, '#16a34a', 2)
-  for (let i = -44; i <= 40; i += 16) {
-    ctx.fillStyle = '#15803d'
-    ctx.fillRect(x + i, dockTopY - 72, 8, 10)
-  }
-
-  drawOutlinedRect(ctx, x - 38, dockTopY - 26, 76, 12, '#e0f2fe', 2)
-  ctx.fillStyle = '#0284c7'
-  ctx.beginPath()
-  ctx.ellipse(x - 16, dockTopY - 20, 8, 4, 0, 0, Math.PI * 2)
-  ctx.fill()
-  ctx.fillStyle = '#f59e0b'
-  ctx.beginPath()
-  ctx.ellipse(x + 12, dockTopY - 20, 9, 4, 0, 0, Math.PI * 2)
-  ctx.fill()
-
-  drawOutlinedNpc(ctx, x, dockTopY - 26, '#9333ea', '#86efac', true)
-  drawShopSign(ctx, x, dockTopY - 102, 'ตลาดปลา', highlighted)
-  ctx.restore()
-}
-
-function drawFishingSpotMarker(
-  ctx: CanvasRenderingContext2D,
-  x: number,
-  dockTopY: number,
-  isKub: boolean,
-  t: number,
-  highlighted: boolean
-) {
-  ctx.save()
-  drawOutlinedRect(ctx, x - 28, dockTopY - 38, 6, 38, '#582e15', 1.8)
-  ctx.fillStyle = '#ffd966'
-  ctx.strokeStyle = OUTLINE
-  ctx.lineWidth = 2
-  roundRect(ctx, x - 44, dockTopY - 54, 54, 18, 4)
-  ctx.fill()
-  ctx.stroke()
-
-  ctx.fillStyle = '#3b1e0a'
-  ctx.font = '800 10px ui-sans-serif, system-ui, sans-serif'
-  ctx.textAlign = 'center'
-  ctx.textBaseline = 'middle'
-  ctx.fillText('จุดตกปลา', x - 17, dockTopY - 45)
-
-  const pulse = 0.5 + 0.5 * Math.sin(t * 4)
-  ctx.strokeStyle = highlighted
-    ? isKub
-      ? `rgba(253, 224, 71, ${0.65 + pulse * 0.35})`
-      : `rgba(192, 132, 252, ${0.65 + pulse * 0.35})`
-    : 'rgba(255, 255, 255, 0.38)'
-  ctx.lineWidth = 2.5
-  ctx.beginPath()
-  ctx.ellipse(x, dockTopY + 3, 18, 5, 0, 0, Math.PI * 2)
-  ctx.stroke()
-  ctx.restore()
-}
-
-function drawPlayerAndFishing(
-  ctx: CanvasRenderingContext2D,
-  opts: {
-    playerX: number
-    playerY: number
-    dockTopY: number
-    waterlineY: number
-    facing: 'left' | 'right'
-    isWalking: boolean
-    isKub: boolean
-    phase: FishingPhase
-    castDepth: number
-    maxDepth: number
-    castProgress: number
-    catchAnimProgress: number
-    hookDepth: number
-    tension: number
-    hookedTier: RarityTier | null
-    hookedColor: string | null
-    rodColor: string
-    t: number
-    onBoat: boolean
-  }
-) {
-  const {
-    playerX,
-    playerY,
-    dockTopY,
-    waterlineY,
-    facing,
-    isWalking,
-    isKub,
-    phase,
-    castDepth,
-    maxDepth,
-    castProgress,
-    catchAnimProgress,
-    hookDepth,
-    tension,
-    hookedTier,
-    hookedColor,
-    rodColor,
-    t,
-    onBoat,
-  } = opts
-
-  const dir = facing === 'right' ? 1 : -1
-  const isJumping = playerY > 1
-  const stride = isJumping ? 4.5 : isWalking ? Math.sin(t * 14) * 5.5 : 0
-  const bobY = isJumping ? 0 : isWalking ? Math.abs(Math.sin(t * 14)) * -2.5 : 0
-  const baseFootY = dockTopY - playerY
-
-  ctx.save()
-  if (!onBoat) {
-    const shadowScale = Math.max(0.45, 1 - playerY / 110)
-    ctx.fillStyle = `rgba(0, 0, 0, ${0.34 * shadowScale})`
-    ctx.beginPath()
-    ctx.ellipse(playerX, dockTopY + 1, 13 * shadowScale, 3.8 * shadowScale, 0, 0, Math.PI * 2)
-    ctx.fill()
-  }
-
-  ctx.strokeStyle = OUTLINE
-  ctx.lineWidth = 6.5
-  ctx.lineCap = 'round'
-  ctx.beginPath()
-  ctx.moveTo(playerX - 3.5, baseFootY - 12 + bobY)
-  ctx.lineTo(playerX - 3.5 - stride, baseFootY - (isJumping ? 4 : 1))
-  ctx.moveTo(playerX + 3.5, baseFootY - 12 + bobY)
-  ctx.lineTo(playerX + 3.5 + stride, baseFootY - (isJumping ? 4 : 1))
-  ctx.stroke()
-
-  ctx.strokeStyle = '#1d4ed8'
-  ctx.lineWidth = 3.5
-  ctx.stroke()
-
-  drawOutlinedRect(ctx, playerX - dir * 11 - 3, baseFootY - 28 + bobY, 6, 14, '#92400e', 1.6)
-
-  drawOutlinedRect(
-    ctx,
-    playerX - 8,
-    baseFootY - 30 + bobY,
-    16,
-    19,
-    isKub ? '#16a34a' : '#7e22ce',
-    1.8
-  )
-  drawOutlinedRect(ctx, playerX - 8, baseFootY - 19 + bobY, 16, 8, '#1d4ed8', 1.6)
-
-  ctx.fillStyle = '#fde68a'
-  ctx.strokeStyle = OUTLINE
-  ctx.lineWidth = 1.8
-  ctx.beginPath()
-  ctx.arc(playerX, baseFootY - 37 + bobY, 7.2, 0, Math.PI * 2)
-  ctx.fill()
-  ctx.stroke()
-
-  ctx.fillStyle = OUTLINE
-  ctx.fillRect(playerX + dir * 2.5, baseFootY - 38 + bobY, 2, 2.5)
-
-  drawOutlinedRect(ctx, playerX - 12, baseFootY - 43.5 + bobY, 24, 3.5, '#f59e0b', 1.5)
-  drawOutlinedRect(ctx, playerX - 7, baseFootY - 49 + bobY, 14, 5.5, '#f59e0b', 1.5)
-  ctx.fillStyle = '#dc2626'
-  ctx.fillRect(playerX - 6, baseFootY - 45 + bobY, 12, 2)
-
-  const handX = playerX + dir * 7
-  const handY = baseFootY - 21 + bobY
-  const lineInWater =
-    phase === 'WAITING_BITE' || phase === 'BITE_ALERT' || phase === 'REELING'
-
-  let rodTipX = handX + dir * 24
-  let rodTipY = handY - 44
-  if (phase === 'CHARGING_CAST') {
-    const chargeRatio = castDepth / Math.max(1, maxDepth)
-    rodTipX = handX - 24 - chargeRatio * 24
-    rodTipY = handY - 44 - chargeRatio * 10
-  } else if (phase === 'CASTING_ANIM') {
-    const swing = Math.min(1, castProgress * 1.45)
-    rodTipX = handX - 30 + swing * 100
-    rodTipY = handY - 52 + swing * 12
-  } else if (phase === 'CAUGHT_ANIM') {
-    rodTipX = handX + 18
-    rodTipY = handY - 62
-  } else if (lineInWater) {
-    const bend =
-      phase === 'REELING'
-        ? 14 + (tension / 100) * 20
-        : phase === 'BITE_ALERT'
-          ? 18
-          : 4
-    rodTipX = handX + 70
-    rodTipY = handY - 46 + bend
-  }
-
-  ctx.strokeStyle = OUTLINE
-  ctx.lineWidth = 5
-  ctx.beginPath()
-  ctx.moveTo(handX, handY)
-  ctx.quadraticCurveTo((handX + rodTipX) * 0.5, handY - 36, rodTipX, rodTipY)
-  ctx.stroke()
-
-  ctx.strokeStyle = rodColor
-  ctx.lineWidth = 2.6
-  ctx.stroke()
-
-  const targetWaterX = WATER_START_X + 165
-
-  if (phase === 'CASTING_ANIM') {
-    const p = Math.max(0, Math.min(1, castProgress))
-    const bx = rodTipX + (targetWaterX - rodTipX) * p
-    const linearY = rodTipY + (waterlineY - rodTipY) * p
-    const arcY = linearY - Math.sin(p * Math.PI) * 95
-
-    ctx.strokeStyle = 'rgba(255, 255, 255, 0.85)'
-    ctx.lineWidth = 1.6
-    ctx.beginPath()
-    ctx.moveTo(rodTipX, rodTipY)
-    ctx.quadraticCurveTo((rodTipX + bx) * 0.5, Math.min(rodTipY, arcY) - 24, bx, arcY)
-    ctx.stroke()
-
-    ctx.fillStyle = '#ef4444'
-    ctx.strokeStyle = OUTLINE
-    ctx.lineWidth = 1.5
-    ctx.beginPath()
-    ctx.arc(bx, arcY, 6, 0, Math.PI * 2)
-    ctx.fill()
-    ctx.stroke()
-    ctx.fillStyle = '#ffffff'
-    ctx.beginPath()
-    ctx.arc(bx, arcY + 2, 4.5, 0, Math.PI)
-    ctx.fill()
-  }
-
-  // Fish leaping out of the water in a parabolic arc on catch!
-  if (phase === 'CAUGHT_ANIM') {
-    const p = Math.max(0, Math.min(1, catchAnimProgress))
-    const endX = playerX + 18
-    const endY = dockTopY - 48
-    const fx = targetWaterX + (endX - targetWaterX) * p
-    const linearY = waterlineY + (endY - waterlineY) * p
-    const arcY = linearY - Math.sin(p * Math.PI) * 118
-
-    // Line from rod tip to leaping fish
-    ctx.strokeStyle = 'rgba(255, 255, 255, 0.85)'
-    ctx.lineWidth = 1.6
-    ctx.beginPath()
-    ctx.moveTo(rodTipX, rodTipY)
-    ctx.lineTo(fx, arcY)
-    ctx.stroke()
-
-    const isApex = hookedTier === 'apex'
-    const isHighTier =
-      hookedTier === 'rare' ||
-      hookedTier === 'epic' ||
-      hookedTier === 'legendary' ||
-      isApex
-    const auraColor = isApex
-      ? isKub
-        ? 'rgba(0, 214, 108, 0.55)'
-        : 'rgba(153, 69, 255, 0.6)'
-      : hookedTier === 'legendary'
-        ? 'rgba(251, 191, 36, 0.55)'
-        : 'rgba(56, 189, 248, 0.45)'
-
-    ctx.save()
-    ctx.translate(fx, arcY)
-    ctx.rotate(-0.45 + p * 0.65)
-    if (isHighTier) {
-      ctx.fillStyle = auraColor
-      ctx.beginPath()
-      ctx.arc(0, 0, isApex ? 30 : 22, 0, Math.PI * 2)
-      ctx.fill()
-    }
-    ctx.fillStyle = hookedColor ?? '#38bdf8'
-    ctx.strokeStyle = OUTLINE
-    ctx.lineWidth = 2
-    ctx.beginPath()
-    ctx.ellipse(0, 0, isApex ? 22 : 16, isApex ? 10 : 8, 0, 0, Math.PI * 2)
-    ctx.fill()
-    ctx.stroke()
-    ctx.beginPath()
-    ctx.moveTo(14, 0)
-    ctx.lineTo(24, -8)
-    ctx.lineTo(24, 8)
-    ctx.closePath()
-    ctx.fill()
-    ctx.stroke()
-    ctx.restore()
-  }
-
-  if (lineInWater) {
-    let bobberX = targetWaterX
-    let bobberY = waterlineY + Math.sin(t * 3.5) * 3
-
-    if (phase === 'BITE_ALERT') {
-      bobberY = waterlineY + 13 + Math.sin(t * 28) * 5
-      bobberX = targetWaterX + Math.sin(t * 22) * 4
-    } else if (phase === 'REELING') {
-      bobberY = waterlineY + 10 + Math.sin(t * 14) * 5
-      bobberX = targetWaterX + Math.sin(t * 8) * 18
-    }
-
-    ctx.strokeStyle = 'rgba(255, 255, 255, 0.84)'
-    ctx.lineWidth = 1.5
-    ctx.beginPath()
-    ctx.moveTo(rodTipX, rodTipY)
-    const sag = phase === 'REELING' ? 4 : 18
-    ctx.quadraticCurveTo(
-      (rodTipX + bobberX) * 0.5,
-      Math.max(rodTipY, bobberY) + sag,
-      bobberX,
-      bobberY
-    )
-    ctx.stroke()
-
-    if (phase === 'WAITING_BITE' || phase === 'BITE_ALERT') {
-      const ripplePhase = (t * (phase === 'BITE_ALERT' ? 3.4 : 1.1)) % 1
-      ctx.strokeStyle =
-        phase === 'BITE_ALERT'
-          ? `rgba(253, 224, 71, ${1 - ripplePhase})`
-          : `rgba(255, 255, 255, ${0.5 * (1 - ripplePhase)})`
-      ctx.lineWidth = phase === 'BITE_ALERT' ? 2.6 : 1.4
-      ctx.beginPath()
-      ctx.ellipse(
-        bobberX,
-        waterlineY + 2,
-        10 + ripplePhase * 32,
-        3 + ripplePhase * 9,
-        0,
-        0,
-        Math.PI * 2
-      )
-      ctx.stroke()
-    }
-
-    ctx.fillStyle = phase === 'BITE_ALERT' ? '#facc15' : '#ef4444'
-    ctx.strokeStyle = OUTLINE
-    ctx.lineWidth = 1.5
-    ctx.beginPath()
-    ctx.arc(bobberX, bobberY, 6.5, 0, Math.PI * 2)
-    ctx.fill()
-    ctx.stroke()
-    ctx.fillStyle = '#ffffff'
-    ctx.beginPath()
-    ctx.arc(bobberX, bobberY + 2.5, 5, 0, Math.PI)
-    ctx.fill()
-
-    const hookY = waterlineY + (hookDepth / MAX_DEPTH_METERS) * UNDERWATER_DEPTH_PX
-    const hookX =
-      phase === 'REELING'
-        ? bobberX + Math.sin(t * 11) * 20
-        : bobberX + Math.sin(t * 2.1) * 4
-
-    ctx.strokeStyle = 'rgba(226, 232, 240, 0.72)'
-    ctx.lineWidth = 1.5
-    ctx.beginPath()
-    ctx.moveTo(bobberX, bobberY + 4)
-    ctx.quadraticCurveTo((bobberX + hookX) * 0.5, (bobberY + hookY) * 0.5, hookX, hookY)
-    ctx.stroke()
-
-    ctx.strokeStyle = '#e2e8f0'
-    ctx.lineWidth = 2
-    ctx.beginPath()
-    ctx.arc(hookX, hookY + 4, 4, 0, Math.PI)
-    ctx.stroke()
-    ctx.fillStyle = '#fbbf24'
-    ctx.beginPath()
-    ctx.arc(hookX, hookY, 4.2, 0, Math.PI * 2)
-    ctx.fill()
-
-    if (phase === 'BITE_ALERT' || phase === 'REELING') {
-      const isApex = hookedTier === 'apex'
-      const fx = phase === 'BITE_ALERT' ? hookX + 16 : hookX
-      const fy = hookY + 4
-      ctx.save()
-      ctx.translate(fx, fy)
-      ctx.rotate(phase === 'REELING' ? Math.sin(t * 12) * 0.28 : 0)
-      ctx.fillStyle = isApex
-        ? isKub
-          ? 'rgba(52, 211, 153, 0.94)'
-          : 'rgba(192, 132, 252, 0.96)'
-        : 'rgba(15, 23, 42, 0.88)'
-      ctx.beginPath()
-      ctx.ellipse(0, 0, isApex ? 24 : 16, isApex ? 10 : 7.5, 0, 0, Math.PI * 2)
-      ctx.fill()
-      ctx.beginPath()
-      ctx.moveTo(-14, 0)
-      ctx.lineTo(-26, -7)
-      ctx.lineTo(-26, 7)
-      ctx.closePath()
-      ctx.fill()
-      ctx.restore()
-    }
-  }
-
-  ctx.restore()
-}
-
-function roundRect(
-  ctx: CanvasRenderingContext2D,
-  x: number,
-  y: number,
-  w: number,
-  h: number,
-  r: number
-) {
-  ctx.beginPath()
-  ctx.moveTo(x + r, y)
-  ctx.lineTo(x + w - r, y)
-  ctx.quadraticCurveTo(x + w, y, x + w, y + r)
-  ctx.lineTo(x + w, y + h - r)
-  ctx.quadraticCurveTo(x + w, y + h, x + w - r, y + h)
-  ctx.lineTo(x + r, y + h)
-  ctx.quadraticCurveTo(x, y + h, x, y + h - r)
-  ctx.lineTo(x, y + r)
-  ctx.quadraticCurveTo(x, y, x + r, y)
-  ctx.closePath()
 }

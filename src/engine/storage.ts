@@ -1,33 +1,38 @@
+import { BAITS } from '../data/baits'
+import { ECONOMY_BALANCE } from '../data/balance'
+import { FISH_BY_ID } from '../data/fish'
 import { MAX_UPGRADE_LEVEL } from '../data/upgrades'
-import type { BaitId, GameSaveState, RodUpgrades, ZoneId } from '../types/game'
+import type { BaitId, CaughtFish, GameSaveState, RodUpgrades, ZoneId } from '../types/game'
 
 export const STORAGE_KEY = 'fishkubx_save_v1'
 
 export function createDefaultSaveState(): GameSaveState {
   return {
     version: 1,
-    gold: 50,
+    gold: ECONOMY_BALANCE.startingGold,
     zone: 'kub-river',
     selectedBait: 'basic',
     baits: {
-      basic: 3,
+      basic: ECONOMY_BALANCE.startingBasicBaits,
       speed: 0,
       rare: 0,
       epic: 0,
       'kub-sol': 0,
     },
     upgrades: {
-      safeZone: 1,
-      reelSpeed: 1,
-      depth: 1,
       luck: 1,
+      rollSpeed: 1,
+      pityBonus: 1,
+      shinyLuck: 1,
     },
+    autoSellBelowOdds: 0,
     bag: [],
     fishpedia: {},
     stats: {
       totalCasts: 0,
       totalCaught: 0,
       totalEarned: 0,
+      rarestOdds: 0,
     },
     muted: false,
   }
@@ -48,7 +53,7 @@ export function applySoftLockGuard(state: GameSaveState): {
   grantedFreeBait: boolean
 } {
   const totalBaits = getTotalBaitCount(state.baits)
-  if (state.gold < 5 && totalBaits === 0) {
+  if (state.gold < BAITS.basic.costGold && totalBaits === 0) {
     return {
       nextState: {
         ...state,
@@ -85,12 +90,47 @@ function sanitizeZone(val: unknown): ZoneId {
   return val === 'solana-sea' ? 'solana-sea' : 'kub-river'
 }
 
+function sanitizeBagFish(raw: unknown): CaughtFish | null {
+  if (!raw || typeof raw !== 'object') return null
+  const item = raw as Partial<CaughtFish>
+  if (!item.speciesId || typeof item.speciesId !== 'string') return null
+  const species = FISH_BY_ID[item.speciesId]
+  const baseOdds =
+    typeof item.baseOdds === 'number' && Number.isFinite(item.baseOdds)
+      ? item.baseOdds
+      : (species?.baseOdds ?? 2)
+  const displayOdds =
+    typeof item.displayOdds === 'number' && Number.isFinite(item.displayOdds)
+      ? item.displayOdds
+      : baseOdds
+  const luckUsed =
+    typeof item.luckUsed === 'number' && Number.isFinite(item.luckUsed) ? item.luckUsed : 1
+  return {
+    uid: item.uid ?? `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+    speciesId: item.speciesId,
+    zoneId: sanitizeZone(item.zoneId),
+    tier: item.tier ?? species?.tier ?? 'common',
+    weightKg: Number(item.weightKg ?? 1),
+    sellGold: Number(item.sellGold ?? species?.baseGold ?? 10),
+    baseOdds,
+    displayOdds,
+    luckUsed,
+    wasBonusRoll: Boolean(item.wasBonusRoll),
+    isShiny: Boolean(item.isShiny),
+    castDepth: item.castDepth,
+    baitUsed: item.baitUsed ?? 'basic',
+    caughtAt: Number(item.caughtAt ?? Date.now()),
+  }
+}
+
 export function loadSaveState(): GameSaveState {
   const fallback = createDefaultSaveState()
   try {
     const raw = localStorage.getItem(STORAGE_KEY)
     if (!raw) return fallback
-    const parsed = JSON.parse(raw) as Partial<GameSaveState>
+    const parsed = JSON.parse(raw) as Partial<GameSaveState> & {
+      upgrades?: Record<string, unknown>
+    }
     if (!parsed || typeof parsed !== 'object') return fallback
 
     const baits: Record<BaitId, number> = {
@@ -101,12 +141,17 @@ export function loadSaveState(): GameSaveState {
       'kub-sol': Math.max(0, Number(parsed.baits?.['kub-sol'] ?? 0)),
     }
 
+    const rawUpgrades = (parsed.upgrades ?? {}) as Record<string, unknown>
     const upgrades: RodUpgrades = {
-      safeZone: sanitizeLevel(parsed.upgrades?.safeZone),
-      reelSpeed: sanitizeLevel(parsed.upgrades?.reelSpeed),
-      depth: sanitizeLevel(parsed.upgrades?.depth),
-      luck: sanitizeLevel(parsed.upgrades?.luck),
+      luck: sanitizeLevel(rawUpgrades.luck),
+      rollSpeed: sanitizeLevel(rawUpgrades.rollSpeed ?? rawUpgrades.reelSpeed),
+      pityBonus: sanitizeLevel(rawUpgrades.pityBonus ?? rawUpgrades.safeZone),
+      shinyLuck: sanitizeLevel(rawUpgrades.shinyLuck ?? rawUpgrades.depth),
     }
+
+    const sanitizedBag = Array.isArray(parsed.bag)
+      ? parsed.bag.map(sanitizeBagFish).filter((f): f is CaughtFish => f !== null)
+      : []
 
     const merged: GameSaveState = {
       version: 1,
@@ -118,7 +163,8 @@ export function loadSaveState(): GameSaveState {
           : 'basic',
       baits,
       upgrades,
-      bag: Array.isArray(parsed.bag) ? parsed.bag : [],
+      autoSellBelowOdds: Math.max(0, Number(parsed.autoSellBelowOdds ?? 0)),
+      bag: sanitizedBag,
       fishpedia:
         parsed.fishpedia && typeof parsed.fishpedia === 'object'
           ? parsed.fishpedia
@@ -127,6 +173,7 @@ export function loadSaveState(): GameSaveState {
         totalCasts: Math.max(0, Number(parsed.stats?.totalCasts ?? 0)),
         totalCaught: Math.max(0, Number(parsed.stats?.totalCaught ?? 0)),
         totalEarned: Math.max(0, Number(parsed.stats?.totalEarned ?? 0)),
+        rarestOdds: Math.max(0, Number(parsed.stats?.rarestOdds ?? 0)),
       },
       muted: Boolean(parsed.muted),
     }

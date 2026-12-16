@@ -13,49 +13,49 @@ export interface UpgradeTrackSpec {
 }
 
 export const UPGRADE_TRACKS: Record<RodTrack, UpgradeTrackSpec> = {
-  depth: {
-    track: 'depth',
-    name: 'Max Depth',
-    thaiName: 'ความลึกสูงสุด',
-    unit: 'm',
-    description: 'เหวี่ยงลึกสุดถึง 100m เพื่อเปิดโซนน้ำลึก 6 ระดับ',
-    values: [10, 20, 30, 45, 60, 75, 90, 100],
-    costs: [0, 30, 80, 180, 350, 600, 950, 1400],
-  },
-  safeZone: {
-    track: 'safeZone',
-    name: 'Safe Zone',
-    thaiName: 'ขนาดแถบตึง',
-    unit: '%',
-    description: 'ขยายแถบ Safe Zone ตอนสู้ปลาให้เลี้ยงง่ายขึ้น',
-    values: [20, 24, 28, 32, 36, 40, 44, 48],
-    costs: [0, 30, 80, 180, 350, 600, 950, 1400],
-  },
-  reelSpeed: {
-    track: 'reelSpeed',
-    name: 'Reel Speed',
-    thaiName: 'ความเร็วดึง',
-    unit: 'x',
-    description: 'เร่งความเร็วหลอดจับปลาให้ดึงปลาตัวใหญ่ขึ้นไวขึ้น',
-    values: [1.0, 1.18, 1.36, 1.55, 1.75, 1.95, 2.2, 2.5],
-    costs: [0, 30, 80, 180, 350, 600, 950, 1400],
-  },
   luck: {
     track: 'luck',
     name: 'Rod Luck',
-    thaiName: 'โชคเบ็ด',
-    unit: '%',
-    description: 'เพิ่มโอกาสเจอปลา Rare, Epic, Legendary และ KUB/SOL',
-    values: [0, 3, 6, 10, 14, 18, 23, 30],
-    costs: [0, 40, 100, 220, 420, 700, 1100, 1600],
+    thaiName: 'โชคเบ็ดหลัก',
+    unit: 'x',
+    description: 'เพิ่มพลังโชคให้สุ่มเจอปลาหายากง่ายขึ้น และเพิ่มความลึกสูงสุดที่หย่อนเบ็ดได้ (ยิ่งลัคเยอะ ยิ่งลงลึก!)',
+    values: [1.0, 1.5, 2.2, 3.2, 4.6, 6.5, 9.0, 12.0],
+    costs: [0, 60, 160, 380, 800, 1600, 3200, 6000],
+  },
+  rollSpeed: {
+    track: 'rollSpeed',
+    name: 'Roll Speed',
+    thaiName: 'ความเร็วตก',
+    unit: 'x',
+    description: 'เร่งความเร็วเหวี่ยงเบ็ด รอบสุ่ม และความเร็วดึงปลาขึ้นตอนสู้ปลา',
+    values: [1.0, 1.25, 1.5, 1.8, 2.1, 2.4, 2.7, 3.0],
+    costs: [0, 50, 130, 300, 650, 1300, 2600, 5000],
+  },
+  pityBonus: {
+    track: 'pityBonus',
+    name: '10th Bonus Luck',
+    thaiName: 'โบนัสไม้ที่ 10',
+    unit: 'x',
+    description: 'ตัวคูณโชคพิเศษทุกๆ การเหวี่ยงครั้งที่ 10 (สไตล์ Sol’s RNG)',
+    values: [2.0, 2.6, 3.3, 4.2, 5.2, 6.4, 7.8, 10.0],
+    costs: [0, 80, 200, 450, 950, 1900, 3600, 6800],
+  },
+  shinyLuck: {
+    track: 'shinyLuck',
+    name: 'Shiny Luck',
+    thaiName: 'โชคไชนี่',
+    unit: 'x',
+    description: 'เพิ่มโอกาสติดไชนี่ (พื้นฐาน 1% · เงิน x2 · 1 in N คูณ 100 เท่า)',
+    values: [1.0, 1.2, 1.45, 1.75, 2.1, 2.5, 3.0, 3.5],
+    costs: [0, 90, 220, 500, 1050, 2100, 4000, 7500],
   },
 }
 
 export const UPGRADE_TRACK_LIST: UpgradeTrackSpec[] = [
-  UPGRADE_TRACKS.depth,
-  UPGRADE_TRACKS.safeZone,
-  UPGRADE_TRACKS.reelSpeed,
   UPGRADE_TRACKS.luck,
+  UPGRADE_TRACKS.rollSpeed,
+  UPGRADE_TRACKS.pityBonus,
+  UPGRADE_TRACKS.shinyLuck,
 ]
 
 export function getUpgradeValue(track: RodTrack, level: number): number {
@@ -76,7 +76,10 @@ export interface RodTierInfo {
 
 export function getRodTierInfo(upgrades: RodUpgrades): RodTierInfo {
   const total =
-    upgrades.depth + upgrades.safeZone + upgrades.reelSpeed + (upgrades.luck ?? 1)
+    (upgrades.luck ?? 1) +
+    (upgrades.rollSpeed ?? 1) +
+    (upgrades.pityBonus ?? 1) +
+    (upgrades.shinyLuck ?? 1)
   if (total <= 6) return { name: 'Bamboo Rod', thaiName: 'เบ็ดไม้ไผ่', color: '#d97706' }
   if (total <= 11) return { name: 'Oak Rod', thaiName: 'เบ็ดไม้โอ๊ค', color: '#f59e0b' }
   if (total <= 16) return { name: 'Steel Rod', thaiName: 'เบ็ดเหล็กกล้า', color: '#38bdf8' }

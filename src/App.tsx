@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import type { JsonRpcSigner } from 'ethers'
 import { BAITS } from './data/baits'
+import { ECONOMY_BALANCE, RNG_LOOP_BALANCE } from './data/balance'
 import { FISH_BY_ID } from './data/fish'
 import { getNextUpgradeCost, getUpgradeValue, UPGRADE_TRACKS } from './data/upgrades'
 import type { ShopModalId } from './data/world'
@@ -15,6 +16,7 @@ import {
 } from './engine/storage'
 import { CatchModal } from './components/CatchModal'
 import { GameWorldStage } from './components/GameWorldStage'
+import { RngCutscene } from './components/RngCutscene'
 import { ShopModals } from './components/ShopModals'
 import { Web3Modal, type OnChainReceipt } from './components/Web3Modal'
 import { buyMythicBaitUsdt } from './web3/actions'
@@ -36,6 +38,7 @@ export function App() {
   const [save, setSave] = useState<GameSaveState>(() => loadSaveState())
   const [activeShopModal, setActiveShopModal] = useState<ShopModalId | null>(null)
   const [web3Open, setWeb3Open] = useState<boolean>(false)
+  const [cutsceneCatch, setCutsceneCatch] = useState<PendingCatchModal | null>(null)
   const [pendingCatch, setPendingCatch] = useState<PendingCatchModal | null>(null)
   const [lastCaughtFish, setLastCaughtFish] = useState<CaughtFish | null>(null)
   const [toast, setToast] = useState<string | null>(null)
@@ -137,6 +140,114 @@ export function App() {
     })
   }, [])
 
+  const buildNextFishpedia = (
+    prev: GameSaveState,
+    fish: CaughtFish
+  ): {
+    isNewSpecies: boolean
+    isNewRecordWeight: boolean
+    nextFishpedia: GameSaveState['fishpedia']
+  } => {
+    const existing = prev.fishpedia[fish.speciesId]
+    const isNewSpecies = !existing
+    const isNewRecordWeight = !existing || fish.weightKg > existing.maxWeightKg
+    const nextEntry = existing
+      ? {
+          ...existing,
+          count: existing.count + 1,
+          shinyCount: (existing.shinyCount ?? 0) + (fish.isShiny ? 1 : 0),
+          maxWeightKg: Math.max(existing.maxWeightKg, fish.weightKg),
+        }
+      : {
+          speciesId: fish.speciesId,
+          count: 1,
+          shinyCount: fish.isShiny ? 1 : 0,
+          maxWeightKg: fish.weightKg,
+          firstCaughtAt: fish.caughtAt,
+        }
+    return {
+      isNewSpecies,
+      isNewRecordWeight,
+      nextFishpedia: {
+        ...prev.fishpedia,
+        [fish.speciesId]: nextEntry,
+      },
+    }
+  }
+
+  const recordFishCatchState = useCallback((fish: CaughtFish) => {
+    let isNewSpecies = false
+    let isNewRecordWeight = false
+
+    setSave((prev) => {
+      const built = buildNextFishpedia(prev, fish)
+      isNewSpecies = built.isNewSpecies
+      isNewRecordWeight = built.isNewRecordWeight
+
+      return {
+        ...prev,
+        fishpedia: built.nextFishpedia,
+        stats: {
+          ...prev.stats,
+          totalCaught: prev.stats.totalCaught + 1,
+          rarestOdds: Math.max(prev.stats.rarestOdds ?? 0, fish.displayOdds),
+        },
+      }
+    })
+
+    setLastCaughtFish(fish)
+    const modalData = { fish, isNewSpecies, isNewRecordWeight }
+    if (fish.displayOdds >= RNG_LOOP_BALANCE.cutsceneMinOdds) {
+      setCutsceneCatch(modalData)
+    } else {
+      setPendingCatch(modalData)
+    }
+  }, [])
+
+  const handleAutoSellCatch = useCallback(
+    (fish: CaughtFish) => {
+      setSave((prev) => {
+        const built = buildNextFishpedia(prev, fish)
+        const updated: GameSaveState = {
+          ...prev,
+          gold: prev.gold + fish.sellGold,
+          fishpedia: built.nextFishpedia,
+          stats: {
+            ...prev.stats,
+            totalCaught: prev.stats.totalCaught + 1,
+            totalEarned: prev.stats.totalEarned + fish.sellGold,
+            rarestOdds: Math.max(prev.stats.rarestOdds ?? 0, fish.displayOdds),
+          },
+        }
+        const { nextState, grantedFreeBait } = applySoftLockGuard(updated)
+        if (grantedFreeBait) {
+          showToast('เงินและเหยื่อหมด แจก Basic Bait ฟรี 1 ชิ้น')
+        }
+        return nextState
+      })
+      setLastCaughtFish(fish)
+    },
+    [showToast]
+  )
+
+  const handleCycleAutoSell = useCallback(() => {
+    const opts = RNG_LOOP_BALANCE.autoSellOptions
+    setSave((prev) => {
+      const cur = prev.autoSellBelowOdds ?? 0
+      const idx = opts.indexOf(cur as (typeof opts)[number])
+      const next = opts[(idx + 1) % opts.length]
+      showToast(next > 0 ? `เปิด Auto-Sell ปลาต่ำกว่า 1 in ${next}` : 'ปิด Auto-Sell แล้ว')
+      return { ...prev, autoSellBelowOdds: next }
+    })
+  }, [showToast])
+
+  const handleCatchSuccess = useCallback(
+    (fish: CaughtFish) => {
+      recordFishCatchState(fish)
+    },
+    [recordFishCatchState]
+  )
+
   const handleFailFinish = useCallback(() => {
     setSave((prev) => {
       const { nextState, grantedFreeBait } = applySoftLockGuard(prev)
@@ -146,52 +257,6 @@ export function App() {
       return nextState
     })
   }, [showToast])
-
-  const recordFishCatchState = useCallback((fish: CaughtFish) => {
-    let isNewSpecies = false
-    let isNewRecordWeight = false
-
-    setSave((prev) => {
-      const existing = prev.fishpedia[fish.speciesId]
-      isNewSpecies = !existing
-      isNewRecordWeight = !existing || fish.weightKg > existing.maxWeightKg
-
-      const nextEntry = existing
-        ? {
-            ...existing,
-            count: existing.count + 1,
-            maxWeightKg: Math.max(existing.maxWeightKg, fish.weightKg),
-          }
-        : {
-            speciesId: fish.speciesId,
-            count: 1,
-            maxWeightKg: fish.weightKg,
-            firstCaughtAt: fish.caughtAt,
-          }
-
-      return {
-        ...prev,
-        fishpedia: {
-          ...prev.fishpedia,
-          [fish.speciesId]: nextEntry,
-        },
-        stats: {
-          ...prev.stats,
-          totalCaught: prev.stats.totalCaught + 1,
-        },
-      }
-    })
-
-    setLastCaughtFish(fish)
-    setPendingCatch({ fish, isNewSpecies, isNewRecordWeight })
-  }, [])
-
-  const handleCatchSuccess = useCallback(
-    (fish: CaughtFish) => {
-      recordFishCatchState(fish)
-    },
-    [recordFishCatchState]
-  )
 
   const handleCrateFishAwarded = useCallback(
     (fish: CaughtFish) => {
@@ -213,16 +278,21 @@ export function App() {
     (fish: CaughtFish) => {
       sound.play('coin')
       const species = FISH_BY_ID[fish.speciesId]
-      setSave((prev) => ({
-        ...prev,
-        gold: prev.gold + fish.sellGold,
-        stats: {
-          ...prev.stats,
-          totalEarned: prev.stats.totalEarned + fish.sellGold,
-        },
-      }))
+      setSave((prev) => {
+        const updated: GameSaveState = {
+          ...prev,
+          gold: prev.gold + fish.sellGold,
+          stats: {
+            ...prev.stats,
+            totalEarned: prev.stats.totalEarned + fish.sellGold,
+          },
+        }
+        return applySoftLockGuard(updated).nextState
+      })
       setPendingCatch(null)
-      showToast(`ขาย ${species?.thaiName ?? 'ปลา'} +${fish.sellGold}G`)
+      showToast(
+        `ขาย ${fish.isShiny ? '✨ SHINY ' : ''}${species?.thaiName ?? 'ปลา'} +${fish.sellGold}G`
+      )
     },
     [showToast]
   )
@@ -324,9 +394,7 @@ export function App() {
         const nextVal = getUpgradeValue(track, nextLevel)
         const spec = UPGRADE_TRACKS[track]
         showToast(
-          `อัปเกรด ${spec.name} Lv.${nextLevel} (${
-            track === 'reelSpeed' ? nextVal.toFixed(2) : nextVal
-          }${spec.unit})`
+          `อัปเกรด ${spec.name} Lv.${nextLevel} (${nextVal.toFixed(2)}${spec.unit})`
         )
         return {
           ...prev,
@@ -347,7 +415,7 @@ export function App() {
         const target = prev.bag.find((f) => f.uid === uid)
         if (!target) return prev
         sound.play('coin')
-        showToast(`ขายปลา +${target.sellGold}G`)
+        showToast(`ขาย${target.isShiny ? ' ✨ SHINY ' : ''}ปลา +${target.sellGold}G`)
         return {
           ...prev,
           gold: prev.gold + target.sellGold,
@@ -393,10 +461,13 @@ export function App() {
     }
     const fresh = resetSaveState()
     setSave(fresh)
+    setCutsceneCatch(null)
     setPendingCatch(null)
     setActiveShopModal(null)
     setConfirmReset(false)
-    showToast('รีเซ็ตเซฟแล้ว (50G + 3 Basic Bait)')
+    showToast(
+      `รีเซ็ตเซฟแล้ว (${ECONOMY_BALANCE.startingGold}G + ${ECONOMY_BALANCE.startingBasicBaits} Basic Bait)`
+    )
   }, [confirmReset, showToast])
 
   const activeBaitCount = save.baits[save.selectedBait] ?? 0
@@ -411,13 +482,21 @@ export function App() {
         baitCount={activeBaitCount}
         bagCount={save.bag.length}
         discoveredCount={discoveredCount}
+        totalCasts={save.stats.totalCasts}
+        rarestOdds={save.stats.rarestOdds ?? 0}
+        autoSellBelowOdds={save.autoSellBelowOdds ?? 0}
+        fishpedia={save.fishpedia}
         upgrades={save.upgrades}
         muted={save.muted}
         evmAddress={evmAddress}
-        hasPendingModal={Boolean(pendingCatch || activeShopModal || web3Open)}
+        hasPendingModal={Boolean(
+          cutsceneCatch || pendingCatch || activeShopModal || web3Open
+        )}
         onConsumeBait={handleConsumeBait}
         onCatchSuccess={handleCatchSuccess}
+        onAutoSellCatch={handleAutoSellCatch}
         onFailFinish={handleFailFinish}
+        onCycleAutoSell={handleCycleAutoSell}
         onOpenShopModal={(modal) => setActiveShopModal(modal)}
         onOpenWeb3Hub={() => setWeb3Open(true)}
         onSwitchZone={handleSwitchZone}
@@ -472,6 +551,16 @@ export function App() {
           onCrateFishAwarded={handleCrateFishAwarded}
           onAddReceipt={handleAddReceipt}
           onNotify={showToast}
+        />
+      )}
+
+      {cutsceneCatch && (
+        <RngCutscene
+          fish={cutsceneCatch.fish}
+          onComplete={() => {
+            setPendingCatch(cutsceneCatch)
+            setCutsceneCatch(null)
+          }}
         />
       )}
 

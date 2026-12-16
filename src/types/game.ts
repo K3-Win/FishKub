@@ -4,17 +4,15 @@ export type RarityTier = 'common' | 'uncommon' | 'rare' | 'epic' | 'legendary' |
 
 export type BaitId = 'basic' | 'speed' | 'rare' | 'epic' | 'kub-sol'
 
-export type RodTrack = 'safeZone' | 'reelSpeed' | 'depth' | 'luck'
+export type RodTrack = 'luck' | 'rollSpeed' | 'pityBonus' | 'shinyLuck'
 
 export type FishingPhase =
   | 'IDLE'
-  | 'CHARGING_CAST'
+  | 'CHARGING'
   | 'CASTING_ANIM'
-  | 'WAITING_BITE'
-  | 'BITE_ALERT'
+  | 'ROLLING'
   | 'REELING'
   | 'CAUGHT_ANIM'
-  | 'MISSED'
   | 'ESCAPED'
 
 export interface ZoneConfig {
@@ -31,12 +29,13 @@ export interface TierSpec {
   tier: RarityTier
   minWeight: number
   maxWeight: number
-  baseGold: number
-  minGold: number
-  maxGold: number
+  cutsceneAccent: string
   safeZoneMultiplier: number
   pullStrength: number
   reelDurationSec: number
+  safeZoneDriftSpeed: number
+  safeZoneDriftRange: number
+  progressDecayMultiplier: number
 }
 
 export interface FishSpecies {
@@ -46,9 +45,12 @@ export interface FishSpecies {
   thaiName: string
   englishName: string
   lore: string
+  baseOdds: number
+  baseGold: number
   primaryColor: string
   secondaryColor: string
   accentColor: string
+  skinSrc?: string
 }
 
 export interface BaitConfig {
@@ -57,15 +59,17 @@ export interface BaitConfig {
   thaiName: string
   costGold: number
   description: string
-  biteTimeMultiplier: number
+  luckAdd: number
+  rollSpeedMultiplier: number
+  shinyMultiplier: number
   phase2Hook?: string
 }
 
 export interface RodUpgrades {
-  safeZone: number
-  reelSpeed: number
-  depth: number
   luck: number
+  rollSpeed: number
+  pityBonus: number
+  shinyLuck: number
 }
 
 export interface CaughtFish {
@@ -75,7 +79,13 @@ export interface CaughtFish {
   tier: RarityTier
   weightKg: number
   sellGold: number
-  castDepth: number
+  baseOdds: number
+  displayOdds: number
+  luckUsed: number
+  wasBonusRoll?: boolean
+  isShiny?: boolean
+  castDepth?: number
+  depthMeters?: number
   baitUsed: BaitId
   caughtAt: number
 }
@@ -83,6 +93,7 @@ export interface CaughtFish {
 export interface FishpediaEntry {
   speciesId: string
   count: number
+  shinyCount?: number
   maxWeightKg: number
   firstCaughtAt: number
 }
@@ -91,6 +102,7 @@ export interface GameStats {
   totalCasts: number
   totalCaught: number
   totalEarned: number
+  rarestOdds?: number
 }
 
 export interface GameSaveState {
@@ -100,6 +112,7 @@ export interface GameSaveState {
   selectedBait: BaitId
   baits: Record<BaitId, number>
   upgrades: RodUpgrades
+  autoSellBelowOdds?: number
   bag: CaughtFish[]
   fishpedia: Record<string, FishpediaEntry>
   stats: GameStats

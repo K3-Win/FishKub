@@ -80,11 +80,11 @@
 
 @keyframes catchPopIn {
   0% {
-    transform: scale(0.28) translateY(34px);
-    opacity: 0;
+    transform: scale(0.72) translateY(14px);
+    opacity: 0.2;
   }
   65% {
-    transform: scale(1.08) translateY(-6px);
+    transform: scale(1.04) translateY(-3px);
     opacity: 1;
   }
   100% {
@@ -154,6 +154,36 @@
   }
 }
 
+@keyframes shinyTwinkle {
+  0%, 100% {
+    transform: scale(0.4) rotate(0deg);
+    opacity: 0.25;
+  }
+  50% {
+    transform: scale(1.25) rotate(90deg);
+    opacity: 1;
+  }
+}
+
+@keyframes cutsceneStarSpin {
+  0% {
+    transform: scale(0.25) rotate(-180deg);
+    opacity: 0.1;
+  }
+  45% {
+    transform: scale(1.15) rotate(0deg);
+    opacity: 1;
+  }
+  80% {
+    transform: scale(0.95) rotate(90deg);
+    opacity: 1;
+  }
+  100% {
+    transform: scale(2.4) rotate(180deg);
+    opacity: 0;
+  }
+}
+
 @keyframes epicShake {
   0%, 100% {
     transform: translate(0, 0);
@@ -180,7 +210,7 @@
 }
 
 .animate-catch-pop {
-  animation: catchPopIn 0.48s cubic-bezier(0.22, 1.35, 0.36, 1) forwards;
+  animation: catchPopIn 0.26s cubic-bezier(0.22, 1.3, 0.36, 1) forwards;
 }
 
 .animate-float-fish {
@@ -205,6 +235,14 @@
 
 .animate-sparkle-rise {
   animation: sparkleRise 2.2s ease-out infinite;
+}
+
+.animate-shiny-twinkle {
+  animation: shinyTwinkle 1.6s ease-in-out infinite;
+}
+
+.animate-cutscene-star {
+  animation: cutsceneStarSpin 1.75s cubic-bezier(0.2, 0.9, 0.25, 1) forwards;
 }
 
 .animate-epic-shake {

@@ -11,13 +11,13 @@ import {
   X,
 } from 'lucide-react'
 import { BAIT_LIST } from '../data/baits'
+import { SHINY_BALANCE } from '../data/balance'
 import {
   FISH_BY_ID,
   FISH_SPECIES,
   getTierBadgeClasses,
   getTierDisplayLabel,
   getZoneFish,
-  TIER_ORDER,
 } from '../data/fish'
 import {
   getNextUpgradeCost,
@@ -28,7 +28,14 @@ import {
 } from '../data/upgrades'
 import type { ShopModalId } from '../data/world'
 import { ZONE_LIST } from '../data/zones'
-import { computeRarityDistribution, getDepthLevel } from '../engine/rng'
+import {
+  computeEffectiveOdds,
+  computeEffectiveRollSpeed,
+  computeMaxDepthFromLuck,
+  computeShinyChancePct,
+  computeTotalLuck,
+  formatOdds,
+} from '../engine/rng'
 import type {
   BaitId,
   CaughtFish,
@@ -90,10 +97,18 @@ export function ShopModals({
     return () => window.removeEventListener('keydown', onKeyDown)
   }, [onClose])
 
-  const maxDepth = getUpgradeValue('depth', upgrades.depth)
-  const luckBonusPct = getUpgradeValue('luck', upgrades.luck ?? 1)
+  const rodLuck = getUpgradeValue('luck', upgrades.luck ?? 1)
+  const rollSpeed = getUpgradeValue('rollSpeed', upgrades.rollSpeed ?? 1)
+  const pityBonus = getUpgradeValue('pityBonus', upgrades.pityBonus ?? 1)
+  const shinyLuck = getUpgradeValue('shinyLuck', upgrades.shinyLuck ?? 1)
   const rodTier = getRodTierInfo(upgrades)
-  const previewDist = computeRarityDistribution(maxDepth, selectedBait, luckBonusPct)
+
+  const totalLuck = computeTotalLuck(rodLuck, selectedBait, false, pityBonus)
+  const bonusRollLuck = computeTotalLuck(rodLuck, selectedBait, true, pityBonus)
+  const effectiveSpeed = computeEffectiveRollSpeed(rollSpeed, selectedBait)
+  const shinyChancePct = computeShinyChancePct(selectedBait, shinyLuck)
+  const maxDepth = computeMaxDepthFromLuck(totalLuck)
+  const zoneOddsPreview = [...getZoneFish(zoneId)].sort((a, b) => b.baseOdds - a.baseOdds)
   const discoveredCount = Object.keys(fishpedia).length
   const totalBagGold = bag.reduce((sum, item) => sum + item.sellGold, 0)
 
@@ -177,35 +192,63 @@ export function ShopModals({
         <div className="overflow-y-auto p-4">
           {modal === 'bait-shop' && (
             <div className="space-y-3">
-              <div className="sdv-card rounded-sm p-3">
-                <div className="mb-2 flex flex-wrap items-center justify-between gap-2 text-xs">
+              <div className="sdv-card space-y-2.5 rounded-sm p-3">
+                <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
                   <span className="font-extrabold text-[#3b1e0a]">
-                    เรตติดปลาที่ความลึก {maxDepth}m (Lv.{getDepthLevel(maxDepth)})
-                  </span>
-                  <span className="font-semibold text-[#6b3a1e]">
-                    เหยื่อ:{' '}
+                    พลังสุ่มปัจจุบัน · เหยื่อ:{' '}
                     <strong className="text-[#b45309]">
                       {BAIT_LIST.find((b) => b.id === selectedBait)?.name}
                     </strong>
                   </span>
+                  <div className="flex flex-wrap items-center gap-1.5 font-mono text-[11px] font-black">
+                    <span className="rounded-sm border border-emerald-600 bg-emerald-100 px-2 py-0.5 text-emerald-900">
+                      Luck x{totalLuck.toFixed(2)}
+                    </span>
+                    <span className="rounded-sm border border-cyan-600 bg-cyan-100 px-2 py-0.5 text-cyan-900">
+                      10th Bonus x{bonusRollLuck.toFixed(1)}
+                    </span>
+                    <span className="rounded-sm border border-sky-600 bg-sky-100 px-2 py-0.5 text-sky-900">
+                      Speed {effectiveSpeed.toFixed(2)}x
+                    </span>
+                    <span className="rounded-sm border border-blue-600 bg-blue-100 px-2 py-0.5 text-blue-900">
+                      ลึกสุด {maxDepth}m
+                    </span>
+                    <span className="inline-flex items-center gap-1 rounded-sm border border-amber-500 bg-amber-100 px-2 py-0.5 text-[#78350f]">
+                      <Sparkles className="h-3 w-3 text-amber-600" />
+                      ไชนี่ {shinyChancePct.toFixed(1)}% (x{SHINY_BALANCE.goldMultiplier})
+                    </span>
+                  </div>
                 </div>
-                <div className="grid grid-cols-3 gap-1.5 sm:grid-cols-6">
-                  {TIER_ORDER.map((tier) => (
-                    <div
-                      key={tier}
-                      className={`rounded-sm border px-2 py-1 text-center ${getTierBadgeClasses(
-                        tier,
-                        zoneId
-                      )}`}
-                    >
-                      <div className="text-[10px] font-extrabold uppercase">
-                        {getTierDisplayLabel(tier, zoneId)}
+
+                <div className="max-h-36 overflow-y-auto rounded-sm border border-[#cfa76a] bg-[#f7e4bc] p-2">
+                  <div className="mb-1.5 text-[10px] font-extrabold text-[#6b3a1e]">
+                    โอกาสสุ่มติดปลาในโซนนี้ (แสดงเป็นค่าสุทธิหลังหัก Luck ของคุณ)
+                  </div>
+                  <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-3">
+                    {zoneOddsPreview.map((species) => (
+                      <div
+                        key={species.id}
+                        className="flex items-center justify-between gap-1.5 rounded-sm border border-[#cfa76a] bg-[#fff9ea] px-2 py-1 text-[11px]"
+                      >
+                        <div className="flex min-w-0 items-center gap-1">
+                          <span
+                            className={`shrink-0 rounded-sm border px-1 py-0.2 text-[9px] font-extrabold uppercase ${getTierBadgeClasses(
+                              species.tier,
+                              zoneId
+                            )}`}
+                          >
+                            {getTierDisplayLabel(species.tier, zoneId)}
+                          </span>
+                          <span className="truncate font-bold text-[#3b1e0a]">
+                            {species.thaiName}
+                          </span>
+                        </div>
+                        <span className="shrink-0 font-mono text-[10px] font-black text-[#b45309]">
+                          {formatOdds(computeEffectiveOdds(species.baseOdds, totalLuck))}
+                        </span>
                       </div>
-                      <div className="font-mono text-xs font-black">
-                        {previewDist[tier].toFixed(1)}%
-                      </div>
-                    </div>
-                  ))}
+                    ))}
+                  </div>
                 </div>
               </div>
 
@@ -243,6 +286,17 @@ export function ShopModals({
                         <p className="mt-1.5 text-xs leading-relaxed text-[#5c3216]">
                           {bait.description}
                         </p>
+                        <div className="mt-1.5 flex flex-wrap gap-1 font-mono text-[10px] font-extrabold">
+                          <span className="rounded-sm bg-emerald-100 px-1.5 py-0.5 text-emerald-900">
+                            +{bait.luckAdd}x Luck
+                          </span>
+                          <span className="rounded-sm bg-sky-100 px-1.5 py-0.5 text-sky-900">
+                            {bait.rollSpeedMultiplier}x Speed
+                          </span>
+                          <span className="rounded-sm bg-amber-100 px-1.5 py-0.5 text-amber-900">
+                            {bait.shinyMultiplier}x Shiny
+                          </span>
+                        </div>
                       </div>
 
                       <div className="mt-3 space-y-2">
@@ -310,7 +364,7 @@ export function ShopModals({
                   <span className="text-[#6b3a1e]">({rodTier.name})</span>
                 </div>
                 <span className="font-mono text-xs font-bold text-[#15803d]">
-                  อัปเกรดสูงสุด Lv.{MAX_UPGRADE_LEVEL} (ลึกสุด 100m)
+                  อัปเกรดสูงสุด Lv.{MAX_UPGRADE_LEVEL} · ลึกสุด {maxDepth}m
                 </span>
               </div>
 
@@ -358,13 +412,13 @@ export function ShopModals({
 
                         <div className="mt-2.5 rounded-sm border border-[#7d4723] bg-[#f7e4bc] px-2.5 py-1.5 font-mono text-sm">
                           <span className="font-black text-[#3b1e0a]">
-                            {spec.track === 'reelSpeed' ? curVal.toFixed(2) : curVal}
+                            {curVal.toFixed(2)}
                             {spec.unit}
                           </span>
                           {nextVal !== null && (
                             <span className="font-extrabold text-[#15803d]">
                               {' '}
-                              → {spec.track === 'reelSpeed' ? nextVal.toFixed(2) : nextVal}
+                              → {nextVal.toFixed(2)}
                               {spec.unit}
                             </span>
                           )}
@@ -426,17 +480,27 @@ export function ShopModals({
                   {bag.map((item) => {
                     const species = FISH_BY_ID[item.speciesId]
                     if (!species) return null
+                    const isShiny = Boolean(item.isShiny)
                     return (
                       <div
                         key={item.uid}
-                        className="sdv-card flex items-center justify-between gap-3 rounded-sm p-2.5"
+                        className={`sdv-card flex items-center justify-between gap-3 rounded-sm p-2.5 ${
+                          isShiny
+                            ? 'ring-2 ring-amber-400 bg-gradient-to-br from-[#fffbeb] to-[#fef3c7]'
+                            : ''
+                        }`}
                       >
                         <div className="flex items-center gap-2.5">
-                          <div className="rounded-sm bg-[#1d2e28] p-1">
+                          <div className="relative rounded-sm bg-[#1d2e28] p-1">
                             <FishArt fish={species} className="h-10 w-16" />
+                            {isShiny && (
+                              <span className="pointer-events-none absolute -top-1 -right-1 text-xs leading-none text-yellow-300 drop-shadow-[0_0_4px_rgba(255,215,0,0.95)]">
+                                ✦
+                              </span>
+                            )}
                           </div>
                           <div>
-                            <div className="flex items-center gap-1.5">
+                            <div className="flex flex-wrap items-center gap-1.5">
                               <span className="text-sm font-black text-[#3b1e0a]">
                                 {species.thaiName}
                               </span>
@@ -448,9 +512,17 @@ export function ShopModals({
                               >
                                 {getTierDisplayLabel(item.tier, item.zoneId)}
                               </span>
+                              {isShiny && (
+                                <span className="rounded-sm border border-amber-300 bg-gradient-to-r from-amber-400 to-yellow-300 px-1.5 py-0.5 text-[10px] font-black text-[#3b1e0a]">
+                                  ✨ SHINY x{SHINY_BALANCE.goldMultiplier}
+                                </span>
+                              )}
                             </div>
                             <div className="mt-0.5 font-mono text-xs font-semibold text-[#6b3a1e]">
-                              {item.weightKg.toFixed(2)} kg · {item.castDepth}m
+                              <span className="font-black text-[#b45309]">
+                                {formatOdds(item.displayOdds)}
+                              </span>{' '}
+                              · {item.weightKg.toFixed(2)} kg
                             </div>
                           </div>
                         </div>
@@ -491,11 +563,16 @@ export function ShopModals({
                       {speciesList.map((species) => {
                         const entry = fishpedia[species.id]
                         const unlocked = Boolean(entry)
+                        const hasShiny = (entry?.shinyCount ?? 0) > 0
                         return (
                           <div
                             key={species.id}
                             className={`sdv-card rounded-sm p-2.5 ${
-                              unlocked ? '' : 'opacity-75'
+                              unlocked
+                                ? hasShiny
+                                  ? 'ring-2 ring-amber-400/85'
+                                  : ''
+                                : 'opacity-75'
                             }`}
                           >
                             <div className="flex items-center justify-between gap-1">
@@ -508,9 +585,16 @@ export function ShopModals({
                                 {getTierDisplayLabel(species.tier, species.zoneId)}
                               </span>
                               {unlocked && entry && (
-                                <span className="font-mono text-[11px] font-bold text-[#6b3a1e]">
-                                  x{entry.count}
-                                </span>
+                                <div className="flex items-center gap-1">
+                                  {hasShiny && (
+                                    <span className="rounded-sm border border-amber-300 bg-yellow-300/90 px-1 py-0.2 font-mono text-[10px] font-black text-[#3b1e0a]">
+                                      ✨x{entry.shinyCount}
+                                    </span>
+                                  )}
+                                  <span className="font-mono text-[11px] font-bold text-[#6b3a1e]">
+                                    x{entry.count}
+                                  </span>
+                                </div>
                               )}
                             </div>
 
@@ -523,6 +607,9 @@ export function ShopModals({
                             </div>
 
                             <div className="text-center">
+                              <div className="font-mono text-[10px] font-black text-[#b45309]">
+                                {formatOdds(species.baseOdds)}
+                              </div>
                               <div className="text-xs font-black text-[#3b1e0a] sm:text-sm">
                                 {unlocked ? species.thaiName : '???'}
                               </div>

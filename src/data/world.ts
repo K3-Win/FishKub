@@ -5,8 +5,7 @@ export const PIER_FISH_X = 770
 export const WATER_START_X = 845
 export const PLAYER_START_X = 640
 export const PLAYER_WALK_SPEED = 240
-export const UNDERWATER_DEPTH_PX = 2000
-export const MAX_DEPTH_METERS = 100
+export const UNDERWATER_DEPTH_PX = 1080
 export const JUMP_VELOCITY = 420
 export const GRAVITY = 1280
 
@@ -86,6 +85,9 @@ export const LANDMARKS: WorldLandmark[] = [
 export const LANDMARK_BY_ID: Record<LandmarkId, WorldLandmark> = Object.fromEntries(
   LANDMARKS.map((lm) => [lm.id, lm])
 ) as Record<LandmarkId, WorldLandmark>
+
+export const CAST_TARGET_X = WATER_START_X + 165
+export const FERRY_BOAT_DOCK_X = LANDMARK_BY_ID.ferry.x - 20
 
 export function findNearbyLandmark(playerX: number): WorldLandmark | null {
   if (playerX >= PIER_FISH_X) {

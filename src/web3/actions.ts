@@ -1,4 +1,6 @@
 import { Contract, formatUnits, parseEther, type JsonRpcSigner } from 'ethers'
+import { ECONOMY_BALANCE, SHINY_BALANCE } from '../data/balance'
+import { BAITS } from '../data/baits'
 import { FISH_SPECIES, TIER_SPECS } from '../data/fish'
 import type { CaughtFish, RarityTier, ZoneId } from '../types/game'
 import {
@@ -264,10 +266,18 @@ export async function openEntropyMysteryCrate(
   const weightKg =
     Math.round((spec.minWeight + weightRatio * (spec.maxWeight - spec.minWeight)) * 100) /
     100
-  const sellGold = Math.max(
-    spec.minGold,
-    Math.min(spec.maxGold, Math.round(spec.baseGold * (0.85 + 0.4 * weightRatio)))
-  )
+  const goldMultiplier =
+    ECONOMY_BALANCE.sellWeightMultiplierMin +
+    ECONOMY_BALANCE.sellWeightMultiplierSpan * weightRatio
+  const baseSellGold = Math.max(1, Math.round(species.baseGold * goldMultiplier))
+  const shinyChancePct = (100 / SHINY_BALANCE.baseOdds) * BAITS['kub-sol'].shinyMultiplier
+  const isShiny = (settledRoll.speciesSeed + settledRoll.weightRatioBps) % 100 < shinyChancePct
+  const sellGold = isShiny
+    ? Math.round(baseSellGold * SHINY_BALANCE.goldMultiplier)
+    : baseSellGold
+  const displayOdds = isShiny
+    ? species.baseOdds * SHINY_BALANCE.rarityMultiplier
+    : species.baseOdds
 
   const fish: CaughtFish = {
     uid: `entropy-${requestId.toString()}-${Date.now()}`,
@@ -276,7 +286,10 @@ export async function openEntropyMysteryCrate(
     tier,
     weightKg,
     sellGold,
-    castDepth: 100,
+    baseOdds: species.baseOdds,
+    displayOdds,
+    luckUsed: 25,
+    isShiny,
     baitUsed: 'kub-sol',
     caughtAt: Date.now(),
   }
