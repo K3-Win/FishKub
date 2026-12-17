@@ -6,13 +6,13 @@ import {
   CheckCircle2,
   Coins,
   ExternalLink,
-  Gift,
   Sparkles,
   Trophy,
   Wallet,
   X,
 } from 'lucide-react'
 import { FISH_BY_ID, getTierBadgeClasses, getTierDisplayLabel } from '../data/fish'
+import { UI_ASSETS } from '../data/uiAssets'
 import { ZONES } from '../data/zones'
 import type { CaughtFish, ZoneId } from '../types/game'
 import {
@@ -342,7 +342,7 @@ export function Web3Modal({
         <div className="sdv-wood flex items-center justify-between border-x-0 border-t-0 px-4 py-3">
           <div className="flex items-center gap-2.5">
             <div className="sdv-btn sdv-btn-gold flex h-8 w-8 items-center justify-center rounded-sm">
-              <Sparkles className="h-4 w-4 text-[#3b1e0a]" />
+              <img src={UI_ASSETS.crateIcon} alt="" className="h-5 w-5 object-contain" />
             </div>
             <div>
               <h2 className="text-sm font-black text-[#fff8e7] sm:text-base">
@@ -378,7 +378,7 @@ export function Web3Modal({
                 : 'text-[#6b3a1e] hover:bg-[#f4deb0]'
             }`}
           >
-            <Gift className="h-4 w-4" />
+            <img src={UI_ASSETS.crateIcon} alt="" className="h-4 w-4 object-contain" />
             <span>Durian Crate</span>
           </button>
           <button
@@ -574,7 +574,7 @@ export function Web3Modal({
                         className="sdv-btn sdv-btn-gold flex cursor-pointer items-center justify-center gap-1.5 rounded-sm px-3 py-2 text-xs font-black disabled:opacity-45"
                       >
                         <Sparkles className="h-4 w-4" />
-                        ส่ง Solana SPL Memo (+250 Bonus)
+                        ส่ง Solana SPL Memo Proof
                       </button>
                     </div>
                   </div>

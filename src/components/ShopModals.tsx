@@ -2,9 +2,7 @@ import { useEffect, useState } from 'react'
 import {
   ArrowUpCircle,
   Backpack,
-  BookOpen,
   Check,
-  Coins,
   Fish,
   ShoppingBag,
   Sparkles,
@@ -12,6 +10,7 @@ import {
 } from 'lucide-react'
 import { BAIT_LIST } from '../data/baits'
 import { SHINY_BALANCE } from '../data/balance'
+import { UI_ASSETS } from '../data/uiAssets'
 import {
   FISH_BY_ID,
   FISH_SPECIES,
@@ -30,7 +29,6 @@ import type { ShopModalId } from '../data/world'
 import { ZONE_LIST } from '../data/zones'
 import {
   computeEffectiveOdds,
-  computeEffectiveRollSpeed,
   computeMaxDepthFromLuck,
   computeShinyChancePct,
   computeTotalLuck,
@@ -98,14 +96,11 @@ export function ShopModals({
   }, [onClose])
 
   const rodLuck = getUpgradeValue('luck', upgrades.luck ?? 1)
-  const rollSpeed = getUpgradeValue('rollSpeed', upgrades.rollSpeed ?? 1)
   const pityBonus = getUpgradeValue('pityBonus', upgrades.pityBonus ?? 1)
   const shinyLuck = getUpgradeValue('shinyLuck', upgrades.shinyLuck ?? 1)
   const rodTier = getRodTierInfo(upgrades)
 
   const totalLuck = computeTotalLuck(rodLuck, selectedBait, false, pityBonus)
-  const bonusRollLuck = computeTotalLuck(rodLuck, selectedBait, true, pityBonus)
-  const effectiveSpeed = computeEffectiveRollSpeed(rollSpeed, selectedBait)
   const shinyChancePct = computeShinyChancePct(selectedBait, shinyLuck)
   const maxDepth = computeMaxDepthFromLuck(totalLuck)
   const zoneOddsPreview = [...getZoneFish(zoneId)].sort((a, b) => b.baseOdds - a.baseOdds)
@@ -144,7 +139,8 @@ export function ShopModals({
               <h2 className="text-sm font-black text-[#fff8e7] sm:text-base">
                 {modalTitle}
               </h2>
-              <p className="font-mono text-xs font-bold text-[#fde68a]">
+              <p className="flex items-center gap-1 font-mono text-xs font-bold text-[#fde68a]">
+                <img src={UI_ASSETS.coinIcon} alt="" className="h-3.5 w-3.5 object-contain" />
                 {gold.toLocaleString()} Gold
               </p>
             </div>
@@ -183,7 +179,7 @@ export function ShopModals({
                   : 'text-[#6b3a1e] hover:bg-[#f4deb0]'
               }`}
             >
-              <BookOpen className="h-4 w-4" />
+              <img src={UI_ASSETS.fishdexIcon} alt="" className="h-4 w-4 object-contain" />
               สมุดปลา ({discoveredCount}/{FISH_SPECIES.length})
             </button>
           </div>
@@ -204,50 +200,48 @@ export function ShopModals({
                     <span className="rounded-sm border border-emerald-600 bg-emerald-100 px-2 py-0.5 text-emerald-900">
                       Luck x{totalLuck.toFixed(2)}
                     </span>
-                    <span className="rounded-sm border border-cyan-600 bg-cyan-100 px-2 py-0.5 text-cyan-900">
-                      10th Bonus x{bonusRollLuck.toFixed(1)}
-                    </span>
-                    <span className="rounded-sm border border-sky-600 bg-sky-100 px-2 py-0.5 text-sky-900">
-                      Speed {effectiveSpeed.toFixed(2)}x
-                    </span>
-                    <span className="rounded-sm border border-blue-600 bg-blue-100 px-2 py-0.5 text-blue-900">
-                      ลึกสุด {maxDepth}m
-                    </span>
                     <span className="inline-flex items-center gap-1 rounded-sm border border-amber-500 bg-amber-100 px-2 py-0.5 text-[#78350f]">
                       <Sparkles className="h-3 w-3 text-amber-600" />
-                      ไชนี่ {shinyChancePct.toFixed(1)}% (x{SHINY_BALANCE.goldMultiplier})
+                      ไชนี่ {shinyChancePct.toFixed(1)}%
                     </span>
                   </div>
                 </div>
 
                 <div className="max-h-36 overflow-y-auto rounded-sm border border-[#cfa76a] bg-[#f7e4bc] p-2">
                   <div className="mb-1.5 text-[10px] font-extrabold text-[#6b3a1e]">
-                    โอกาสสุ่มติดปลาในโซนนี้ (แสดงเป็นค่าสุทธิหลังหัก Luck ของคุณ)
+                    โอกาสพบปลาในโซนนี้
                   </div>
                   <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-3">
-                    {zoneOddsPreview.map((species) => (
-                      <div
-                        key={species.id}
-                        className="flex items-center justify-between gap-1.5 rounded-sm border border-[#cfa76a] bg-[#fff9ea] px-2 py-1 text-[11px]"
-                      >
-                        <div className="flex min-w-0 items-center gap-1">
-                          <span
-                            className={`shrink-0 rounded-sm border px-1 py-0.2 text-[9px] font-extrabold uppercase ${getTierBadgeClasses(
-                              species.tier,
-                              zoneId
-                            )}`}
-                          >
-                            {getTierDisplayLabel(species.tier, zoneId)}
-                          </span>
-                          <span className="truncate font-bold text-[#3b1e0a]">
-                            {species.thaiName}
+                    {zoneOddsPreview.map((species) => {
+                      const discovered = Boolean(fishpedia[species.id])
+                      return (
+                        <div
+                          key={species.id}
+                          className="flex items-center justify-between gap-1.5 rounded-sm border border-[#cfa76a] bg-[#fff9ea] px-2 py-1 text-[11px]"
+                        >
+                          <div className="flex min-w-0 items-center gap-1">
+                            <span
+                              className={`shrink-0 rounded-sm border px-1 py-0.2 text-[9px] font-extrabold uppercase ${getTierBadgeClasses(
+                                species.tier,
+                                zoneId
+                              )}`}
+                            >
+                              {getTierDisplayLabel(species.tier, zoneId)}
+                            </span>
+                            <span
+                              className={`truncate font-bold ${
+                                discovered ? 'text-[#3b1e0a]' : 'text-[#8c643b]'
+                              }`}
+                            >
+                              {discovered ? species.thaiName : '???'}
+                            </span>
+                          </div>
+                          <span className="shrink-0 font-mono text-[10px] font-black text-[#b45309]">
+                            {formatOdds(computeEffectiveOdds(species.baseOdds, totalLuck))}
                           </span>
                         </div>
-                        <span className="shrink-0 font-mono text-[10px] font-black text-[#b45309]">
-                          {formatOdds(computeEffectiveOdds(species.baseOdds, totalLuck))}
-                        </span>
-                      </div>
-                    ))}
+                      )
+                    })}
                   </div>
                 </div>
               </div>
@@ -340,7 +334,7 @@ export function ShopModals({
                             {usdtBusy
                               ? 'กำลังทำธุรกรรม USDT...'
                               : evmAddress
-                                ? 'ซื้อบน KUB ด้วย 0.1 USDT (+250 Bonus)'
+                                ? 'ซื้อบน KUB ด้วย 0.1 USDT'
                                 : 'เชื่อมกระเป๋าเพื่อซื้อด้วย 0.1 USDT'}
                           </button>
                         )}
@@ -464,7 +458,7 @@ export function ShopModals({
                     onClick={onSellAllBag}
                     className="sdv-btn sdv-btn-gold flex cursor-pointer items-center gap-1.5 rounded-sm px-3 py-1.5 text-xs font-black"
                   >
-                    <Coins className="h-4 w-4" />
+                    <img src={UI_ASSETS.coinIcon} alt="" className="h-4 w-4 object-contain" />
                     ขายทั้งหมด (+{totalBagGold.toLocaleString()}G)
                   </button>
                 )}

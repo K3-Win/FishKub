@@ -1,6 +1,6 @@
 import { useEffect } from 'react'
 import { RNG_LOOP_BALANCE } from '../data/balance'
-import { getTierDisplayLabel, TIER_SPECS } from '../data/fish'
+import { TIER_SPECS } from '../data/fish'
 import { sound } from '../engine/sound'
 import type { CaughtFish } from '../types/game'
 
@@ -94,8 +94,7 @@ export function RngCutscene({ fish, onComplete }: RngCutsceneProps) {
           className="font-mono text-xs font-black tracking-[0.35em] uppercase sm:text-sm"
           style={{ color: secondaryAccent }}
         >
-          {fish.isShiny ? '✨ SHINY ' : ''}
-          {getTierDisplayLabel(fish.tier, fish.zoneId)} DETECTED
+          {fish.isShiny ? '✨ GOLDEN AURA...' : 'SOMETHING RARE...'}
         </div>
         <div className="mt-1 font-mono text-2xl font-black text-white drop-shadow-[0_0_16px_rgba(255,255,255,0.6)] sm:text-3xl">
           1 in ???

@@ -1,6 +1,7 @@
 import { DEPTH_BALANCE } from '../data/balance'
 import { CAST_TARGET_X, UNDERWATER_DEPTH_PX } from '../data/world'
 import { getCachedSkinImage } from '../engine/skinPreloader'
+import { drawTrimmedSpriteBottomCenter, getWorldAsset } from '../engine/worldAssets'
 import type { FishingPhase, RarityTier } from '../types/game'
 import { drawOutlinedRect, OUTLINE } from './primitives'
 
@@ -67,50 +68,67 @@ export function drawPlayerAndFishing(
     ctx.fill()
   }
 
-  ctx.strokeStyle = OUTLINE
-  ctx.lineWidth = 6.5
-  ctx.lineCap = 'round'
-  ctx.beginPath()
-  ctx.moveTo(playerX - 3.5, baseFootY - 12 + bobY)
-  ctx.lineTo(playerX - 3.5 - stride, baseFootY - (isJumping ? 4 : 1))
-  ctx.moveTo(playerX + 3.5, baseFootY - 12 + bobY)
-  ctx.lineTo(playerX + 3.5 + stride, baseFootY - (isJumping ? 4 : 1))
-  ctx.stroke()
+  const playerAsset = getWorldAsset('player-idle')
+  if (playerAsset) {
+    ctx.save()
+    if (isWalking && !isJumping) {
+      ctx.translate(playerX, baseFootY + bobY + 1)
+      ctx.rotate(Math.sin(t * 14) * 0.05)
+      drawTrimmedSpriteBottomCenter(ctx, playerAsset, 0, 0, 56, {
+        flipX: facing === 'left',
+      })
+    } else {
+      drawTrimmedSpriteBottomCenter(ctx, playerAsset, playerX, baseFootY + bobY + 1, 56, {
+        flipX: facing === 'left',
+      })
+    }
+    ctx.restore()
+  } else {
+    ctx.strokeStyle = OUTLINE
+    ctx.lineWidth = 6.5
+    ctx.lineCap = 'round'
+    ctx.beginPath()
+    ctx.moveTo(playerX - 3.5, baseFootY - 12 + bobY)
+    ctx.lineTo(playerX - 3.5 - stride, baseFootY - (isJumping ? 4 : 1))
+    ctx.moveTo(playerX + 3.5, baseFootY - 12 + bobY)
+    ctx.lineTo(playerX + 3.5 + stride, baseFootY - (isJumping ? 4 : 1))
+    ctx.stroke()
 
-  ctx.strokeStyle = '#1d4ed8'
-  ctx.lineWidth = 3.5
-  ctx.stroke()
+    ctx.strokeStyle = '#1d4ed8'
+    ctx.lineWidth = 3.5
+    ctx.stroke()
 
-  drawOutlinedRect(ctx, playerX - dir * 11 - 3, baseFootY - 28 + bobY, 6, 14, '#92400e', 1.6)
+    drawOutlinedRect(ctx, playerX - dir * 11 - 3, baseFootY - 28 + bobY, 6, 14, '#92400e', 1.6)
 
-  drawOutlinedRect(
-    ctx,
-    playerX - 8,
-    baseFootY - 30 + bobY,
-    16,
-    19,
-    isKub ? '#16a34a' : '#7e22ce',
-    1.8
-  )
-  drawOutlinedRect(ctx, playerX - 8, baseFootY - 19 + bobY, 16, 8, '#1d4ed8', 1.6)
+    drawOutlinedRect(
+      ctx,
+      playerX - 8,
+      baseFootY - 30 + bobY,
+      16,
+      19,
+      isKub ? '#16a34a' : '#7e22ce',
+      1.8
+    )
+    drawOutlinedRect(ctx, playerX - 8, baseFootY - 19 + bobY, 16, 8, '#1d4ed8', 1.6)
 
-  ctx.fillStyle = '#fde68a'
-  ctx.strokeStyle = OUTLINE
-  ctx.lineWidth = 1.8
-  ctx.beginPath()
-  ctx.arc(playerX, baseFootY - 37 + bobY, 7.2, 0, Math.PI * 2)
-  ctx.fill()
-  ctx.stroke()
+    ctx.fillStyle = '#fde68a'
+    ctx.strokeStyle = OUTLINE
+    ctx.lineWidth = 1.8
+    ctx.beginPath()
+    ctx.arc(playerX, baseFootY - 37 + bobY, 7.2, 0, Math.PI * 2)
+    ctx.fill()
+    ctx.stroke()
 
-  ctx.fillStyle = OUTLINE
-  ctx.fillRect(playerX + dir * 2.5, baseFootY - 38 + bobY, 2, 2.5)
+    ctx.fillStyle = OUTLINE
+    ctx.fillRect(playerX + dir * 2.5, baseFootY - 38 + bobY, 2, 2.5)
 
-  drawOutlinedRect(ctx, playerX - 12, baseFootY - 43.5 + bobY, 24, 3.5, '#f59e0b', 1.5)
-  drawOutlinedRect(ctx, playerX - 7, baseFootY - 49 + bobY, 14, 5.5, '#f59e0b', 1.5)
-  ctx.fillStyle = '#dc2626'
-  ctx.fillRect(playerX - 6, baseFootY - 45 + bobY, 12, 2)
+    drawOutlinedRect(ctx, playerX - 12, baseFootY - 43.5 + bobY, 24, 3.5, '#f59e0b', 1.5)
+    drawOutlinedRect(ctx, playerX - 7, baseFootY - 49 + bobY, 14, 5.5, '#f59e0b', 1.5)
+    ctx.fillStyle = '#dc2626'
+    ctx.fillRect(playerX - 6, baseFootY - 45 + bobY, 12, 2)
+  }
 
-  const handX = playerX + dir * 7
+  const handX = playerX + dir * (playerAsset ? 13 : 7)
   const handY = baseFootY - 21 + bobY
   const lineInWater = phase === 'ROLLING' || phase === 'REELING'
 

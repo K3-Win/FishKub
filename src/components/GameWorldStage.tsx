@@ -1,19 +1,19 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import {
   AlertTriangle,
+  Anchor,
   ArrowUp,
   Backpack,
-  BookOpen,
-  Coins,
   Fish,
   Play,
   RotateCcw,
   Sparkles,
   Square,
+  Trophy,
   Volume2,
   VolumeX,
-  Wallet,
   Waves,
+  Zap,
 } from 'lucide-react'
 import { BAITS } from '../data/baits'
 import { DEPTH_BALANCE, REEL_BALANCE, RNG_LOOP_BALANCE } from '../data/balance'
@@ -24,6 +24,7 @@ import {
   getTierDisplayLabel,
   TIER_SPECS,
 } from '../data/fish'
+import { UI_ASSETS } from '../data/uiAssets'
 import { getRodTierInfo, getUpgradeValue } from '../data/upgrades'
 import {
   findLandmarkAtWorldX,
@@ -147,7 +148,6 @@ export function GameWorldStage({
   const [rollingStage, setRollingStage] = useState<'SINKING' | 'WAITING' | 'AUTO_REELING'>(
     'SINKING'
   )
-  const [autoReelPct, setAutoReelPct] = useState<number>(0)
   const [tension, setTension] = useState<number>(50)
   const [safeCenter, setSafeCenter] = useState<number>(50)
   const [safeWidth, setSafeWidth] = useState<number>(REEL_BALANCE.baseSafeZonePct)
@@ -627,11 +627,9 @@ export function GameWorldStage({
     const totalMs = sinkDurationMs + biteWaitMs + autoReelMs
     const start = performance.now()
     let stage: 'SINKING' | 'WAITING' | 'AUTO_REELING' = 'SINKING'
-    let lastPct = -1
     let rafId = 0
 
     setRollingStage('SINKING')
-    setAutoReelPct(0)
 
     const tick = (now: number) => {
       const elapsed = now - start
@@ -654,17 +652,11 @@ export function GameWorldStage({
           1,
           (elapsed - sinkDurationMs - biteWaitMs) / Math.max(1, autoReelMs)
         )
-        const pct = Math.round(reelProg * 100)
-        if (pct !== lastPct) {
-          lastPct = pct
-          setAutoReelPct(pct)
-        }
         setCurrentHookDepthMeters(Math.max(0, castDepthRef.current * (1 - reelProg)))
       }
 
       if (elapsed >= totalMs) {
         setRollingStage('SINKING')
-        setAutoReelPct(0)
         if (isAuto) {
           setCurrentHookDepthMeters(0)
           setCatchAnimProgress(0)
@@ -706,7 +698,6 @@ export function GameWorldStage({
     rafId = requestAnimationFrame(tick)
     return () => {
       setRollingStage('SINKING')
-      setAutoReelPct(0)
       cancelAnimationFrame(rafId)
     }
   }, [effectiveSpeed, phase, updatePhase])
@@ -1111,16 +1102,91 @@ export function GameWorldStage({
         onPointerDown={(e) => e.stopPropagation()}
       >
         <div className="flex flex-col items-start gap-1.5">
-          <div className="sdv-wood rounded-md px-2.5 py-1 text-[11px] font-extrabold text-[#fff6df] sm:py-1.5 sm:text-xs">
-            {rodTier.thaiName} · Luck x{totalLuck.toFixed(2)} · ลึกสุด {maxDepth}m · Speed{' '}
-            {effectiveSpeed.toFixed(2)}x
-            {` · Bonus ${castInCycle}/${RNG_LOOP_BALANCE.bonusRollInterval}`}
-            {rarestOdds > 0 ? ` · Best ${formatOdds(rarestOdds)}` : ''}
+          <div className="sdv-parchment pointer-events-auto w-[312px] rounded-md p-2 sm:w-[368px]">
+            <div className="mb-1.5 flex items-center justify-between gap-2 border-b border-[#cfa76a] pb-1">
+              <div className="flex min-w-0 items-center gap-1.5">
+                <span
+                  className="inline-block h-2.5 w-2.5 shrink-0 rounded-xs border border-[#3a1c0a]"
+                  style={{ backgroundColor: rodTier.color }}
+                />
+                <span className="truncate text-xs font-black text-[#3b1e0a]">
+                  {rodTier.thaiName}
+                </span>
+              </div>
+              {rarestOdds > 0 && (
+                <span className="inline-flex shrink-0 items-center gap-1 rounded-sm border border-amber-500/80 bg-amber-100/90 px-1.5 py-0.5 font-mono text-[10px] font-black text-[#78350f]">
+                  <Trophy className="h-3 w-3 text-amber-600" />
+                  Best {formatOdds(rarestOdds)}
+                </span>
+              )}
+            </div>
+
+            <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-4">
+              <div className="sdv-card rounded-sm px-2 py-1">
+                <div className="flex items-center gap-1 text-[9px] font-extrabold tracking-wide text-[#6b3a1e] uppercase">
+                  <Sparkles className="h-3 w-3 text-[#15803d]" />
+                  <span>LUCK</span>
+                </div>
+                <div className="font-mono text-xs font-black text-[#15803d]">
+                  x{totalLuck.toFixed(2)}
+                </div>
+              </div>
+
+              <div className="sdv-card rounded-sm px-2 py-1">
+                <div className="flex items-center gap-1 text-[9px] font-extrabold tracking-wide text-[#6b3a1e]">
+                  <Anchor className="h-3 w-3 text-[#0369a1]" />
+                  <span>ลึกสุด</span>
+                </div>
+                <div className="font-mono text-xs font-black text-[#0369a1]">
+                  {maxDepth}m
+                </div>
+              </div>
+
+              <div className="sdv-card rounded-sm px-2 py-1">
+                <div className="flex items-center gap-1 text-[9px] font-extrabold tracking-wide text-[#6b3a1e] uppercase">
+                  <Zap className="h-3 w-3 text-[#b45309]" />
+                  <span>SPEED</span>
+                </div>
+                <div className="font-mono text-xs font-black text-[#b45309]">
+                  {effectiveSpeed.toFixed(2)}x
+                </div>
+              </div>
+
+              <div
+                className={`sdv-card rounded-sm px-2 py-1 ${
+                  nextCastIsBonus ? '!border-amber-500 !bg-amber-50 ring-1 ring-amber-400' : ''
+                }`}
+              >
+                <div className="text-[9px] font-extrabold tracking-wide text-[#6b3a1e] uppercase">
+                  BONUS
+                </div>
+                <div
+                  className={`font-mono text-xs font-black ${
+                    nextCastIsBonus ? 'text-[#b45309]' : 'text-[#0e7490]'
+                  }`}
+                >
+                  {castInCycle}/{RNG_LOOP_BALANCE.bonusRollInterval}
+                </div>
+                <div className="mt-0.5 h-1.5 w-full overflow-hidden rounded-full bg-[#e5cc99]">
+                  <div
+                    className={`h-full transition-[width] duration-150 ${
+                      nextCastIsBonus ? 'bg-amber-500' : 'bg-cyan-600'
+                    }`}
+                    style={{
+                      width: `${Math.round(
+                        (castInCycle / RNG_LOOP_BALANCE.bonusRollInterval) * 100
+                      )}%`,
+                    }}
+                  />
+                </div>
+              </div>
+            </div>
           </div>
 
           <div className="pointer-events-auto flex flex-wrap items-center gap-1.5">
             <button
               type="button"
+              title={`โหมดตกอัตโนมัติ (ความเร็ว ${RNG_LOOP_BALANCE.autoFishSpeedMultiplier}x)`}
               onClick={() => {
                 if (phaseRef.current === 'ESCAPED') {
                   setEscapeReason('')
@@ -1135,7 +1201,7 @@ export function GameWorldStage({
               {autoFish ? (
                 <>
                   <Square className="h-3 w-3 fill-current" />
-                  Auto-Fish: ON ({RNG_LOOP_BALANCE.autoFishSpeedMultiplier}x)
+                  Auto-Fish: ON
                 </>
               ) : (
                 <>
@@ -1165,7 +1231,7 @@ export function GameWorldStage({
         </div>
 
         <div className="flex flex-col items-end gap-1.5">
-          <div className="sdv-parchment pointer-events-auto flex flex-wrap items-center gap-1.5 rounded-md px-2 py-1.5 sm:px-2.5 sm:py-2">
+          <div className="sdv-hud-bar pointer-events-auto flex flex-wrap items-center gap-1.5 rounded-md px-1.5 py-0.5 sm:px-2 sm:py-1">
             <span
               className={`inline-flex items-center gap-1 rounded-sm border px-2 py-0.5 text-[11px] font-extrabold ${zone.badgeClass}`}
             >
@@ -1174,7 +1240,7 @@ export function GameWorldStage({
             </span>
 
             <div className="sdv-card flex items-center gap-1 rounded-sm px-2 py-0.5 font-mono text-xs font-black">
-              <Coins className="h-3.5 w-3.5 text-[#b45309]" />
+              <img src={UI_ASSETS.coinIcon} alt="" className="h-4 w-4 object-contain" />
               <span>{gold.toLocaleString()}G</span>
             </div>
 
@@ -1189,7 +1255,7 @@ export function GameWorldStage({
             </div>
 
             <div className="sdv-card flex items-center gap-1 rounded-sm px-2 py-0.5 font-mono text-[11px] font-extrabold">
-              <BookOpen className="h-3 w-3 text-[#15803d]" />
+              <img src={UI_ASSETS.fishdexIcon} alt="" className="h-4 w-4 object-contain" />
               <span>
                 {discoveredCount}/{FISH_SPECIES.length}
               </span>
@@ -1202,7 +1268,7 @@ export function GameWorldStage({
                 evmAddress ? 'sdv-btn-green' : 'sdv-btn-gold'
               }`}
             >
-              <Wallet className="h-3.5 w-3.5" />
+              <img src={UI_ASSETS.crateIcon} alt="" className="h-4 w-4 object-contain" />
               <span>{evmAddress ? shortenAddress(evmAddress) : 'Web3 / Crate'}</span>
             </button>
 
@@ -1230,13 +1296,6 @@ export function GameWorldStage({
               {confirmReset ? 'Reset?' : <RotateCcw className="h-3.5 w-3.5" />}
             </button>
           </div>
-
-          {nextCastIsBonus && !isFishingBusy && (
-            <div className="sdv-parchment rounded-md border-amber-400 px-3 py-1 text-xs font-black text-[#b45309]">
-              <Sparkles className="mr-1 inline h-3.5 w-3.5 text-amber-500" />
-              ไม้ถัดไป: BONUS ROLL x{pityBonus.toFixed(1)} Luck · ลึกสุด {bonusMaxDepth}m!
-            </div>
-          )}
         </div>
       </div>
 
@@ -1308,9 +1367,9 @@ export function GameWorldStage({
                 ปล่อยคลิก / แตะ / F เพื่อเหวี่ยงเบ็ด
               </span>
               {isDeepChargeZone ? (
-                <span className="font-black text-amber-700">Deep Dive +15% Luck!</span>
+                <span className="font-black text-amber-700">DEEP CAST!</span>
               ) : (
-                <span className="text-[#0369a1]">เล็งแถบทอง ลุ้น +15% Luck</span>
+                <span className="text-[#0369a1]">เล็งแถบทองเพื่อโยนลึกพิเศษ</span>
               )}
             </div>
           </div>
@@ -1333,10 +1392,10 @@ export function GameWorldStage({
             <span>
               {hookedFish.wasBonusRoll ? '★ BONUS ROLL! ' : ''}
               {rollingStage === 'AUTO_REELING'
-                ? `Auto (${RNG_LOOP_BALANCE.autoFishSpeedMultiplier}x) กำลังดึงขึ้น ${autoReelPct}% · เหลือ ${Math.max(1, Math.round(currentHookDepthMeters))}m`
+                ? `กำลังดึงขึ้น... (${Math.max(1, Math.round(currentHookDepthMeters))}m)`
                 : rollingStage === 'WAITING'
-                  ? `รอปลากินเหยื่อที่ความลึก ${castDepthMeters}m... (Luck x${hookedFish.luckUsed.toFixed(2)})`
-                  : `กำลังหย่อนลึก ${Math.round(currentHookDepthMeters)}m / ${castDepthMeters}m (Luck x${hookedFish.luckUsed.toFixed(2)})`}
+                  ? `รอปลากินเหยื่อ... (${castDepthMeters}m)`
+                  : `กำลังหย่อนเบ็ด... ${Math.round(currentHookDepthMeters)}m / ${castDepthMeters}m`}
             </span>
           </div>
         </div>
@@ -1363,37 +1422,24 @@ export function GameWorldStage({
         >
           <div className="sdv-parchment rounded-lg p-3 shadow-xl">
             <div className="mb-1.5 flex items-center justify-between gap-2 text-xs font-black">
-              <div className="flex flex-wrap items-center gap-1.5">
-                <span
-                  className={`inline-flex items-center gap-1 rounded-sm border px-1.5 py-0.5 text-[10px] font-extrabold uppercase ${getTierBadgeClasses(
-                    hookedFish.tier,
-                    hookedFish.zoneId
-                  )}`}
-                >
-                  <Fish className="h-3 w-3" />
-                  {hookedFish.tier === 'apex'
-                    ? `⚡ ${getTierDisplayLabel(hookedFish.tier, hookedFish.zoneId)}!`
-                    : hookedFish.tier === 'legendary'
-                      ? '👑 LEGENDARY!'
-                      : getTierDisplayLabel(hookedFish.tier, hookedFish.zoneId)}
-                </span>
-                {hookedFish.isShiny && (
-                  <span className="inline-flex items-center gap-0.5 rounded-sm border border-amber-400 bg-amber-100 px-1.5 py-0.5 text-[10px] font-black text-amber-800">
-                    ✨ ประกายสีทองใต้น้ำ!
-                  </span>
-                )}
-              </div>
+              <span
+                className={`inline-flex items-center gap-1.5 ${
+                  hookedFish.tier === 'apex' || hookedFish.tier === 'legendary'
+                    ? 'text-amber-700'
+                    : 'text-[#3b1e0a]'
+                }`}
+              >
+                <Fish className="h-3.5 w-3.5" />
+                {hookedFish.tier === 'apex' || hookedFish.tier === 'legendary'
+                  ? 'แรงดึงมหาศาล!'
+                  : 'กำลังสู้ปลา!'}
+              </span>
               <span className="font-mono text-[11px] text-[#6b3a1e]">
-                ลึก {Math.max(1, Math.round(currentHookDepthMeters))}m · โซน {safeWidth}%
+                ลึก {Math.max(1, Math.round(currentHookDepthMeters))}m
               </span>
             </div>
 
-            <div className="mb-1 flex items-center justify-between text-[11px] font-extrabold text-[#4a2610]">
-              <span>แรงตึงสาย</span>
-              <span className="font-mono text-[#15803d]">
-                ดึงขึ้น {Math.round(catchProgress)}%
-              </span>
-            </div>
+            <div className="mb-1 text-[11px] font-extrabold text-[#4a2610]">แรงตึงสาย</div>
 
             {/* Tension Bar with Green Safe Zone */}
             <div className="relative mb-2 h-5 w-full overflow-hidden rounded-sm border-2 border-[#3a1c0a] bg-[#241309]">
@@ -1413,10 +1459,7 @@ export function GameWorldStage({
             {/* Progress & Danger Bars */}
             <div className="mb-2 grid grid-cols-2 gap-2">
               <div>
-                <div className="mb-0.5 flex justify-between text-[10px] font-bold text-[#15803d]">
-                  <span>ความคืบหน้า</span>
-                  <span className="font-mono">{Math.round(catchProgress)}%</span>
-                </div>
+                <div className="mb-0.5 text-[10px] font-bold text-[#15803d]">ดึงขึ้น</div>
                 <div className="h-2 w-full overflow-hidden rounded-full border border-[#3a1c0a] bg-[#2c180c]">
                   <div
                     className="h-full bg-emerald-500 transition-[width] duration-75"
@@ -1425,10 +1468,7 @@ export function GameWorldStage({
                 </div>
               </div>
               <div>
-                <div className="mb-0.5 flex justify-between text-[10px] font-bold text-rose-700">
-                  <span>อันตราย</span>
-                  <span className="font-mono">{Math.round(dangerRatio * 100)}%</span>
-                </div>
+                <div className="mb-0.5 text-[10px] font-bold text-rose-700">ความตึงสาย</div>
                 <div className="h-2 w-full overflow-hidden rounded-full border border-[#3a1c0a] bg-[#2c180c]">
                   <div
                     className="h-full bg-rose-500 transition-[width] duration-75"
@@ -1438,11 +1478,8 @@ export function GameWorldStage({
               </div>
             </div>
 
-            <div className="flex items-center justify-between gap-2 text-[10px] font-bold text-[#6b3a1e]">
-              <span>กดค้าง (คลิก / แตะ / F) เลี้ยงให้อยู่ในแถบเขียว</span>
-              {TIER_SPECS[hookedFish.tier].safeZoneDriftSpeed > 0 && (
-                <span className="text-amber-700">แถบขยับ!</span>
-              )}
+            <div className="text-[10px] font-bold text-[#6b3a1e]">
+              กดค้าง (คลิก / แตะ / F) เลี้ยงในแถบเขียว
             </div>
           </div>
         </div>

@@ -1,6 +1,7 @@
-import { Backpack, Coins, Sparkles, Star, Trophy } from 'lucide-react'
+import { Backpack, Sparkles, Star, Trophy } from 'lucide-react'
 import { SHINY_BALANCE } from '../data/balance'
 import { FISH_BY_ID, getTierBadgeClasses, getTierDisplayLabel } from '../data/fish'
+import { UI_ASSETS } from '../data/uiAssets'
 import { ZONES } from '../data/zones'
 import { formatOdds } from '../engine/rng'
 import type { CaughtFish } from '../types/game'
@@ -174,7 +175,7 @@ export function CatchModal({
             {formatOdds(fish.displayOdds)}
           </span>
 
-          {fish.wasBonusRoll && (
+          {fish.wasBonusRoll && fish.tier !== 'common' && (
             <span className="inline-flex items-center gap-1 rounded-sm border border-cyan-300 bg-cyan-900/90 px-2.5 py-1 text-xs font-black text-cyan-100 shadow-lg">
               <Star className="h-3.5 w-3.5 text-cyan-300" />
               BONUS ROLL
@@ -295,7 +296,7 @@ export function CatchModal({
         </h2>
         <p className="mt-1 text-xs font-bold text-slate-200/90 drop-shadow-[0_2px_4px_rgba(0,0,0,0.95)] sm:text-sm">
           {species.englishName} · {zone.name}
-          {fish.depthMeters ? ` · ${fish.depthMeters}m` : ''} · Luck x{fish.luckUsed.toFixed(2)}
+          {fish.depthMeters ? ` · ลึก ${fish.depthMeters}m` : ''}
         </p>
 
         <div className="mt-3 flex items-center justify-center gap-2.5">
@@ -328,7 +329,7 @@ export function CatchModal({
             onClick={() => onSellNow(fish)}
             className="sdv-btn sdv-btn-gold flex flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-sm px-3 py-2.5 text-xs font-black sm:text-sm"
           >
-            <Coins className="h-4 w-4" />
+            <img src={UI_ASSETS.coinIcon} alt="" className="h-4 w-4 object-contain" />
             ขาย (+{fish.sellGold}G)
           </button>
         </div>

@@ -140,3 +140,46 @@ export function drawTrimmedSpriteBottomCenter(
 
   return { width: drawW, height: drawH }
 }
+
+export function drawHorizontalThreeSlice(
+  ctx: CanvasRenderingContext2D,
+  asset: LoadedWorldAsset,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  capFraction = 0.14
+): void {
+  const { sx, sy, sw, sh } = asset.trim
+  const srcCapW = Math.max(1, Math.round(sw * capFraction))
+  const srcMidW = Math.max(1, sw - srcCapW * 2)
+  const aspectCap = h * (srcCapW / Math.max(1, sh))
+  const dstCapW = Math.min(w * 0.35, Math.max(6, Math.round(aspectCap)))
+  const dstMidW = Math.max(0, w - dstCapW * 2)
+
+  ctx.drawImage(asset.img, sx, sy, srcCapW, sh, x, y, dstCapW, h)
+  if (dstMidW > 0) {
+    ctx.drawImage(
+      asset.img,
+      sx + srcCapW,
+      sy,
+      srcMidW,
+      sh,
+      x + dstCapW,
+      y,
+      dstMidW,
+      h
+    )
+  }
+  ctx.drawImage(
+    asset.img,
+    sx + sw - srcCapW,
+    sy,
+    srcCapW,
+    sh,
+    x + w - dstCapW,
+    y,
+    dstCapW,
+    h
+  )
+}

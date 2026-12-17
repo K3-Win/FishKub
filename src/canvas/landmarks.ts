@@ -62,6 +62,7 @@ export function drawFerryLandmark(
   }
 
   const ferryAsset = getWorldAsset('ferry-boat')
+  const captainAsset = getWorldAsset('npc-captain')
   if (ferryAsset) {
     drawShopSign(ctx, dockX, dockTopY - 122, 'เรือข้ามโซน', highlighted)
     drawTrimmedSpriteBottomCenter(ctx, ferryAsset, boatX, hullY + 11, 104, {
@@ -69,6 +70,20 @@ export function drawFerryLandmark(
       glowColor: highlighted ? '#fde047' : undefined,
       glowBlur: 14,
     })
+    if (captainAsset) {
+      drawTrimmedSpriteBottomCenter(
+        ctx,
+        captainAsset,
+        boatX + (sailDir === 'left' ? 26 : -26),
+        hullY - 13,
+        48,
+        {
+          flipX: sailDir === 'left',
+          glowColor: highlighted ? '#fde047' : undefined,
+          glowBlur: 10,
+        }
+      )
+    }
   } else {
     drawShopSign(ctx, dockX, dockTopY - 96, 'เรือข้ามโซน', highlighted)
     // Planked sailboat hull floating on water
@@ -119,11 +134,20 @@ export function drawBaitShopLandmark(
 ) {
   ctx.save()
   const asset = getWorldAsset('bait-shop')
+  const sellerAsset = getWorldAsset('npc-bait-seller')
   if (asset) {
     drawTrimmedSpriteBottomCenter(ctx, asset, x, dockTopY + 2, 102, {
       glowColor: highlighted ? '#fde047' : undefined,
       glowBlur: 14,
     })
+    if (sellerAsset) {
+      ctx.save()
+      ctx.beginPath()
+      ctx.rect(x - 42, dockTopY - 82, 84, 47)
+      ctx.clip()
+      drawTrimmedSpriteBottomCenter(ctx, sellerAsset, x - 6, dockTopY - 16, 52)
+      ctx.restore()
+    }
     drawShopSign(ctx, x, dockTopY - 126, 'ร้านเหยื่อ', highlighted)
     ctx.restore()
     return
@@ -163,6 +187,7 @@ export function drawRodShopLandmark(
   ctx.save()
   const smokeOffset = (t * 14) % 24
   const asset = getWorldAsset('rod-shop')
+  const smithAsset = getWorldAsset('npc-rod-smith')
   if (asset) {
     ctx.fillStyle = `rgba(241, 245, 249, ${0.65 - smokeOffset / 40})`
     ctx.beginPath()
@@ -172,6 +197,12 @@ export function drawRodShopLandmark(
       glowColor: highlighted ? '#fde047' : undefined,
       glowBlur: 14,
     })
+    if (smithAsset) {
+      drawTrimmedSpriteBottomCenter(ctx, smithAsset, x + 13, dockTopY, 48, {
+        glowColor: highlighted ? '#fde047' : undefined,
+        glowBlur: 8,
+      })
+    }
     drawShopSign(ctx, x, dockTopY - 138, 'ร้านช่างเบ็ด', highlighted)
     ctx.restore()
     return
@@ -228,11 +259,20 @@ export function drawMarketLandmark(
 ) {
   ctx.save()
   const asset = getWorldAsset('fish-market')
+  const merchantAsset = getWorldAsset('npc-fish-merchant')
   if (asset) {
     drawTrimmedSpriteBottomCenter(ctx, asset, x, dockTopY + 2, 102, {
       glowColor: highlighted ? '#fde047' : undefined,
       glowBlur: 14,
     })
+    if (merchantAsset) {
+      ctx.save()
+      ctx.beginPath()
+      ctx.rect(x - 42, dockTopY - 82, 84, 48)
+      ctx.clip()
+      drawTrimmedSpriteBottomCenter(ctx, merchantAsset, x, dockTopY - 14, 54)
+      ctx.restore()
+    }
     drawShopSign(ctx, x, dockTopY - 126, 'ตลาดปลา', highlighted)
     ctx.restore()
     return

@@ -1,5 +1,9 @@
 import { FERRY_BOAT_DOCK_X, WATER_START_X, WORLD_WIDTH } from '../data/world'
-import { drawTrimmedSpriteBottomCenter, getWorldAsset } from '../engine/worldAssets'
+import {
+  drawHorizontalThreeSlice,
+  drawTrimmedSpriteBottomCenter,
+  getWorldAsset,
+} from '../engine/worldAssets'
 import type { ZoneId } from '../types/game'
 
 export interface FerryAnimationState {
@@ -83,26 +87,42 @@ export function drawPierPilings(
   isKub: boolean
 ) {
   ctx.save()
+  const pilingAsset = getWorldAsset('pier-piling')
   const pilingHeight = 135
   for (let px = 45; px <= WATER_START_X - 15; px += 85) {
-    drawOutlinedRect(ctx, px, dockTopY + 12, 12, pilingHeight, '#4a2813')
-    ctx.fillStyle = '#6b3b1e'
-    ctx.fillRect(px + 2, dockTopY + 14, 4, pilingHeight - 4)
+    if (pilingAsset) {
+      const targetH = 144
+      const drawW = targetH * (pilingAsset.trim.sw / Math.max(1, pilingAsset.trim.sh))
+      // Anchor vertical post near px (brace sits on right side of sprite)
+      const postCenterX = px + drawW * 0.16
+      drawTrimmedSpriteBottomCenter(ctx, pilingAsset, postCenterX, dockTopY + 8 + targetH, targetH)
 
-    // Diagonal cross-brace timber
-    ctx.strokeStyle = '#3d200e'
-    ctx.lineWidth = 3
-    ctx.beginPath()
-    ctx.moveTo(px + 12, dockTopY + 18)
-    ctx.lineTo(px + 48, dockTopY + 52)
-    ctx.stroke()
+      const subY = waterlineY + 1
+      const subH = dockTopY + 8 + targetH - subY
+      if (subH > 0) {
+        ctx.fillStyle = isKub ? 'rgba(15, 118, 110, 0.34)' : 'rgba(25, 84, 156, 0.34)'
+        ctx.fillRect(px - 4, subY, Math.max(18, drawW * 0.4), subH)
+      }
+    } else {
+      drawOutlinedRect(ctx, px, dockTopY + 12, 12, pilingHeight, '#4a2813')
+      ctx.fillStyle = '#6b3b1e'
+      ctx.fillRect(px + 2, dockTopY + 14, 4, pilingHeight - 4)
 
-    // Water tint over submerged lower piling below waterlineY
-    const subY = waterlineY + 1
-    const subH = dockTopY + 12 + pilingHeight - subY
-    if (subH > 0) {
-      ctx.fillStyle = isKub ? 'rgba(15, 118, 110, 0.45)' : 'rgba(25, 84, 156, 0.45)'
-      ctx.fillRect(px - 1, subY, 14, subH)
+      // Diagonal cross-brace timber
+      ctx.strokeStyle = '#3d200e'
+      ctx.lineWidth = 3
+      ctx.beginPath()
+      ctx.moveTo(px + 12, dockTopY + 18)
+      ctx.lineTo(px + 48, dockTopY + 52)
+      ctx.stroke()
+
+      // Water tint over submerged lower piling below waterlineY
+      const subY = waterlineY + 1
+      const subH = dockTopY + 12 + pilingHeight - subY
+      if (subH > 0) {
+        ctx.fillStyle = isKub ? 'rgba(15, 118, 110, 0.45)' : 'rgba(25, 84, 156, 0.45)'
+        ctx.fillRect(px - 1, subY, 14, subH)
+      }
     }
 
     // Waterline ripple ring around piling
@@ -218,21 +238,31 @@ export function drawParchmentPrompt(
   ctx.save()
   ctx.font = '800 11px ui-sans-serif, system-ui, sans-serif'
   const textW = ctx.measureText(text).width
-  const boxW = textW + 20
-  const boxH = 25
+  const boxW = Math.round(textW + 26)
+  const boxH = 29
   const rx = Math.round(Math.max(12, Math.min(WORLD_WIDTH - boxW - 12, x - boxW / 2)))
   const ry = Math.round(y)
 
-  ctx.fillStyle = '#3a1c0a'
-  roundRect(ctx, rx + 2, ry + 2, boxW, boxH, 5)
-  ctx.fill()
+  const signAsset = getWorldAsset('sign-parchment')
+  if (signAsset) {
+    ctx.save()
+    ctx.shadowColor = 'rgba(20, 10, 4, 0.45)'
+    ctx.shadowBlur = 6
+    ctx.shadowOffsetY = 2
+    drawHorizontalThreeSlice(ctx, signAsset, rx, ry, boxW, boxH)
+    ctx.restore()
+  } else {
+    ctx.fillStyle = '#3a1c0a'
+    roundRect(ctx, rx + 2, ry + 2, boxW, boxH, 5)
+    ctx.fill()
 
-  ctx.fillStyle = '#faeccb'
-  ctx.strokeStyle = OUTLINE
-  ctx.lineWidth = 2
-  roundRect(ctx, rx, ry, boxW, boxH, 5)
-  ctx.fill()
-  ctx.stroke()
+    ctx.fillStyle = '#faeccb'
+    ctx.strokeStyle = OUTLINE
+    ctx.lineWidth = 2
+    roundRect(ctx, rx, ry, boxW, boxH, 5)
+    ctx.fill()
+    ctx.stroke()
+  }
 
   ctx.fillStyle = '#3b1e0a'
   ctx.textAlign = 'center'
@@ -250,21 +280,37 @@ export function drawShopSign(
 ) {
   ctx.save()
   ctx.font = '800 11px ui-sans-serif, system-ui, sans-serif'
-  const w = Math.max(82, ctx.measureText(label).width + 18)
+  const w = Math.round(Math.max(90, ctx.measureText(label).width + 24))
+  const h = 26
   const rx = Math.round(x - w / 2)
   const ry = Math.round(y)
 
-  ctx.fillStyle = highlighted ? '#ffd966' : '#f7e4bc'
-  ctx.strokeStyle = OUTLINE
-  ctx.lineWidth = highlighted ? 2.5 : 2
-  roundRect(ctx, rx, ry, w, 21, 4)
-  ctx.fill()
-  ctx.stroke()
+  const signAsset = getWorldAsset('sign-parchment')
+  if (signAsset) {
+    ctx.save()
+    if (highlighted) {
+      ctx.shadowColor = '#fde047'
+      ctx.shadowBlur = 10
+    } else {
+      ctx.shadowColor = 'rgba(20, 10, 4, 0.35)'
+      ctx.shadowBlur = 4
+      ctx.shadowOffsetY = 2
+    }
+    drawHorizontalThreeSlice(ctx, signAsset, rx, ry, w, h)
+    ctx.restore()
+  } else {
+    ctx.fillStyle = highlighted ? '#ffd966' : '#f7e4bc'
+    ctx.strokeStyle = OUTLINE
+    ctx.lineWidth = highlighted ? 2.5 : 2
+    roundRect(ctx, rx, ry, w, 21, 4)
+    ctx.fill()
+    ctx.stroke()
+  }
 
   ctx.fillStyle = '#3b1e0a'
   ctx.textAlign = 'center'
   ctx.textBaseline = 'middle'
-  ctx.fillText(label, x, ry + 11)
+  ctx.fillText(label, x, ry + h / 2 + 0.5)
   ctx.restore()
 }
 
