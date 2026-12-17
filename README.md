@@ -4,9 +4,9 @@ A 2D walkable waterfront fishing game built with **React, TypeScript, and HTML5 
 
 ## Key Features
 
-- **Walkable 2D Waterfront (`HTML5 Canvas`)**: Walk, jump, visit timber shops (Bait Shop, Rod Smith, Fish Market & Fishpedia), and sail a 7-second ferry between **KUB River** and **Solana Sea**.
-- **Core Fishing Loop**: Charge cast depth (`1m–100m`) with an underwater tracking camera, react to a `1.0s` bite window, and reel within a dynamic Safe Zone (`-50%` width for Apex catches).
-- **28 Fish Species & Progression**: 14 species per zone across 6 rarity tiers (`Common`, `Uncommon`, `Rare`, `Epic`, `Legendary`, `KUB / SOL Apex`), 4 rod upgrade tracks (8 levels each), 5 bait types, and a Soft-Lock Guard.
+- **Walkable 2D Waterfront (`HTML5 Canvas`)**: Walk, jump, visit timber shops (`Bait Shop`, `Rod Smith`, `Fish Market & Fishpedia`), and sail a 7-second ferry between **KUB River** and **Solana Sea** with custom illustrated sprites, NPCs, and carved wood HUD.
+- **RNG Odds & Luck-Driven Depth**: Every species rolls on individual `1 in N` odds (scaled by Luck upgrades & bait), unlocking deeper casts (`10m–100m`) with an underwater tracking camera, hold-to-charge deep cast bonus, and lighter Safe-Zone reeling (`Auto-Fish` & `Auto-Sell` included).
+- **28 Fish Species & Shiny Variants**: 14 species per zone across 6 rarity tiers (`Common`, `Uncommon`, `Rare`, `Epic`, `Legendary`, `KUB / SOL Apex`), `1%` base Shiny variants (`x2` gold & `100x` rarity), 4 rod upgrade tracks (8 levels each), 5 bait types, and a Soft-Lock Guard.
 - **Web3 Integration (Optional)**:
   - **Wallet**: EIP-6963 (MetaMask / KUB Wallet), Privy, and Phantom (Solana).
   - **KUB Mainnet (`96`)**: On-chain Mystery Crate via **Durian Entropy V2.1**, `0.1 USDT` Mythic Bait purchase (`SafeERC20` + KUBLERX swap), and Trophy recording.
@@ -19,7 +19,7 @@ A 2D walkable waterfront fishing game built with **React, TypeScript, and HTML5 
 | `A` / `D` or `←` / `→` | Walk along the pier |
 | `Space` / `W` / `↑` | Jump |
 | `E` / `Enter` or Click shop | Open nearby shop / board ferry |
-| Hold Left-Click on water or `F` | Cast, hook on bite, and reel |
+| Hold Left-Click on water or `F` | Charge cast depth, cast, and reel in Safe Zone |
 
 ## Tech Stack
 
@@ -69,11 +69,14 @@ npm run deploy:kub # Deploy to KUB Mainnet (requires blockchain/.env)
 
 ```text
 src/
-├── assets/skins/   # Auto-discovered fish PNG skins (kub/ & sol/)
+├── assets/
+│   ├── skins/      # Auto-discovered fish PNG skins (kub/ & sol/)
+│   ├── world/      # World sprites, NPCs, pier pilings, and shop signs
+│   └── ui/         # Trimmed wood HUD frame and custom icons
 ├── canvas/         # Modular 2D Canvas renderers (primitives, landmarks, fishing)
-├── components/     # Stage, Canvas, Shop/Catch/Web3 modals, FishArt
-├── data/           # Fish roster, baits, rod upgrades, zones, world layout
-├── engine/         # RNG, sound synthesizer, localStorage, skin preloader
+├── components/     # Stage, Canvas, Shop/Catch/Web3 modals, Cutscene, FishArt
+├── data/           # Fish roster, baits, balance, rod upgrades, zones, world layout
+├── engine/         # RNG math, sound synthesizer, localStorage, asset preloaders
 └── web3/           # KUB/USDT actions, EIP-6963 wallet, Solana memo, Privy
 blockchain/         # Isolated Hardhat 2 project (FishKubXArcade.sol)
 ```

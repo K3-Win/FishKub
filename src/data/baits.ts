@@ -50,7 +50,6 @@ export const BAITS: Record<BaitId, BaitConfig> = {
     luckAdd: 25.0,
     rollSpeedMultiplier: 1.25,
     shinyMultiplier: 2.0,
-    phase2Hook: 'ซื้อบนเชน KUB ด้วย 0.1 USDT',
   },
 }
 

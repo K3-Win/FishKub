@@ -98,7 +98,7 @@ function PrivyConnectControls({
         <div className="text-[11px] font-semibold text-[#6b3a1e]">
           {authenticated
             ? `เข้าสู่ระบบแล้ว (${wallets[0]?.address ? shortenAddress(wallets[0].address) : 'พร้อมใช้งาน'})`
-            : 'เล่นแบบไร้ Popup (showWalletUIs: false) บน KUB Mainnet 96'}
+            : 'เข้าสู่ระบบด้วยอีเมลหรือ Google บน KUB Mainnet (96)'}
         </div>
       </div>
       <div className="flex items-center gap-2">
@@ -346,7 +346,7 @@ export function Web3Modal({
             </div>
             <div>
               <h2 className="text-sm font-black text-[#fff8e7] sm:text-base">
-                On-Chain Arcade Hub · KUB (96) × Solana
+                On-Chain Hub · KUB Mainnet (96) × Solana
               </h2>
               <p className="font-mono text-[11px] font-bold text-[#fde68a]">
                 {evmAddress
@@ -675,7 +675,7 @@ export function Web3Modal({
                   <div className="font-mono text-[11px] font-semibold text-[#6b3a1e]">
                     {solanaAddress
                       ? `Connected: ${shortenAddress(solanaAddress)} (${solanaCluster})`
-                      : 'ใช้ส่ง SPL Memo Proof เพื่อเก็บโบนัส Solana (+250 pts)'}
+                      : 'ใช้ส่งหลักฐานสถิติปลาข้ามเชนผ่าน Solana SPL Memo'}
                   </div>
                 </div>
                 <button

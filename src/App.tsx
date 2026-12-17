@@ -44,7 +44,7 @@ export function App() {
   const [toast, setToast] = useState<string | null>(null)
   const [confirmReset, setConfirmReset] = useState<boolean>(false)
 
-  // Phase 2 Web3 State
+  // Web3 & On-Chain State
   const [discoveredWallets, setDiscoveredWallets] = useState<DiscoveredWallet[]>([])
   const [evmAddress, setEvmAddress] = useState<string | null>(null)
   const [evmSigner, setEvmSigner] = useState<JsonRpcSigner | null>(null)

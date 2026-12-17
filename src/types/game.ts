@@ -62,7 +62,6 @@ export interface BaitConfig {
   luckAdd: number
   rollSpeedMultiplier: number
   shinyMultiplier: number
-  phase2Hook?: string
 }
 
 export interface RodUpgrades {
