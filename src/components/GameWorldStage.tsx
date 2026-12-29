@@ -4,11 +4,17 @@ import {
   Anchor,
   ArrowUp,
   Backpack,
+  ChevronDown,
+  ChevronLeft,
+  ChevronRight,
+  ChevronUp,
   Fish,
   Play,
   RotateCcw,
+  Ship,
   Sparkles,
   Square,
+  Store,
   Trophy,
   Volume2,
   VolumeX,
@@ -27,7 +33,7 @@ import {
 import { UI_ASSETS } from '../data/uiAssets'
 import { getRodTierInfo, getUpgradeValue } from '../data/upgrades'
 import {
-  findLandmarkAtWorldX,
+  findLandmarkAtWorldPoint,
   findNearbyLandmark,
   GRAVITY,
   JUMP_VELOCITY,
@@ -61,7 +67,11 @@ import type {
   ZoneId,
 } from '../types/game'
 import { shortenAddress } from '../web3/config'
-import { WorldCanvas, type FerryAnimationState } from './WorldCanvas'
+import {
+  WorldCanvas,
+  type FerryAnimationState,
+  type WorldPointerPayload,
+} from './WorldCanvas'
 
 interface GameWorldStageProps {
   zoneId: ZoneId
@@ -161,6 +171,18 @@ export function GameWorldStage({
     fish: CaughtFish
     soldGold: number
   } | null>(null)
+  const [isTouchMode, setIsTouchMode] = useState<boolean>(() =>
+    typeof window !== 'undefined'
+      ? window.matchMedia('(max-width: 767px), (max-height: 540px), (pointer: coarse)').matches
+      : false
+  )
+  const [isLandscapeCompact, setIsLandscapeCompact] = useState<boolean>(() =>
+    typeof window !== 'undefined'
+      ? window.matchMedia('(max-height: 540px) and (min-width: 560px)').matches
+      : false
+  )
+  const [mobileStatsExpanded, setMobileStatsExpanded] = useState<boolean>(false)
+  const [dpadDir, setDpadDir] = useState<'left' | 'right' | null>(null)
 
   const playerXRef = useRef<number>(PLAYER_START_X)
   const playerYRef = useRef<number>(0)
@@ -189,6 +211,24 @@ export function GameWorldStage({
   }, [])
 
   useEffect(() => {
+    const touchMq = window.matchMedia(
+      '(max-width: 767px), (max-height: 540px), (pointer: coarse)'
+    )
+    const landscapeMq = window.matchMedia('(max-height: 540px) and (min-width: 560px)')
+    const sync = () => {
+      setIsTouchMode(touchMq.matches)
+      setIsLandscapeCompact(landscapeMq.matches)
+    }
+    sync()
+    touchMq.addEventListener('change', sync)
+    landscapeMq.addEventListener('change', sync)
+    return () => {
+      touchMq.removeEventListener('change', sync)
+      landscapeMq.removeEventListener('change', sync)
+    }
+  }, [])
+
+  useEffect(() => {
     autoFishRef.current = autoFish
   }, [autoFish])
 
@@ -203,6 +243,7 @@ export function GameWorldStage({
       isHoldingRef.current = false
       autoWalkTargetRef.current = null
       pendingLandmarkRef.current = null
+      setDpadDir(null)
     }
   }, [hasPendingModal])
 
@@ -917,8 +958,16 @@ export function GameWorldStage({
   }, [autoFish, hasPendingModal, phase])
 
   const handleWorldPointerDown = useCallback(
-    (worldX: number) => {
+    ({ worldX, worldY, dockTopY, pointerType }: WorldPointerPayload) => {
       if (hasPendingModal || ferryActiveRef.current) return
+      const touchInput = pointerType === 'touch' || isTouchMode
+      if (pointerType === 'touch' && !isTouchMode) {
+        setIsTouchMode(true)
+      }
+      if (mobileStatsExpanded) {
+        setMobileStatsExpanded(false)
+      }
+
       if (phaseRef.current === 'REELING') {
         isHoldingRef.current = true
         return
@@ -938,25 +987,35 @@ export function GameWorldStage({
         if (nearby?.id === 'fishing-spot') {
           beginCharge()
         } else {
-          walkToLandmark('fishing-spot', true)
+          walkToLandmark('fishing-spot', !touchInput)
         }
         return
       }
 
-      const hitLandmark = findLandmarkAtWorldX(worldX)
+      const hitLandmark = findLandmarkAtWorldPoint(worldX, worldY, dockTopY)
       if (hitLandmark) {
         setAutoFish(false)
         if (hitLandmark.id === 'fishing-spot') {
           if (nearby?.id === 'fishing-spot') {
             beginCharge()
           } else {
-            walkToLandmark('fishing-spot', true)
+            walkToLandmark('fishing-spot', !touchInput)
           }
-        } else if (nearby?.id === hitLandmark.id) {
-          triggerLandmarkInteraction(hitLandmark.id)
-        } else {
-          walkToLandmark(hitLandmark.id, true)
+          return
         }
+
+        if (nearby?.id === hitLandmark.id) {
+          triggerLandmarkInteraction(hitLandmark.id)
+          return
+        }
+
+        if (!touchInput) {
+          walkToLandmark(hitLandmark.id, true)
+          return
+        }
+        // On touch devices, tapping a distant shop only walks toward it without auto-opening
+        pendingLandmarkRef.current = null
+        autoWalkTargetRef.current = Math.max(WALK_MIN_X, Math.min(WALK_MAX_X, worldX))
         return
       }
 
@@ -967,6 +1026,8 @@ export function GameWorldStage({
     [
       beginCharge,
       hasPendingModal,
+      isTouchMode,
+      mobileStatsExpanded,
       triggerLandmarkInteraction,
       updatePhase,
       walkToLandmark,
@@ -1054,6 +1115,59 @@ export function GameWorldStage({
     updatePhase,
   ])
 
+  // Safeguard: ensure releasing touch/mouse anywhere ends CHARGING or REELING hold cleanly
+  useEffect(() => {
+    if (phase !== 'CHARGING' && phase !== 'REELING') return
+    const onGlobalPointerEnd = () => {
+      isHoldingRef.current = false
+      if (phaseRef.current === 'CHARGING') {
+        releaseCharge()
+      }
+    }
+    window.addEventListener('pointerup', onGlobalPointerEnd)
+    window.addEventListener('pointercancel', onGlobalPointerEnd)
+    return () => {
+      window.removeEventListener('pointerup', onGlobalPointerEnd)
+      window.removeEventListener('pointercancel', onGlobalPointerEnd)
+    }
+  }, [phase, releaseCharge])
+
+  const startDpadMove = (dir: 'left' | 'right', e: React.PointerEvent<HTMLButtonElement>) => {
+    e.preventDefault()
+    e.stopPropagation()
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId)
+    } catch {
+      // Ignore
+    }
+    if (phaseRef.current === 'ESCAPED') {
+      setEscapeReason('')
+      updatePhase('IDLE')
+    }
+    autoWalkTargetRef.current = null
+    pendingLandmarkRef.current = null
+    moveLeftRef.current = dir === 'left'
+    moveRightRef.current = dir === 'right'
+    setDpadDir(dir)
+  }
+
+  const stopDpadMove = (dir: 'left' | 'right', e?: React.PointerEvent<HTMLButtonElement>) => {
+    if (e) {
+      e.preventDefault()
+      e.stopPropagation()
+      if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+        try {
+          e.currentTarget.releasePointerCapture(e.pointerId)
+        } catch {
+          // Ignore
+        }
+      }
+    }
+    if (dir === 'left') moveLeftRef.current = false
+    if (dir === 'right') moveRightRef.current = false
+    setDpadDir((prev) => (prev === dir ? null : prev))
+  }
+
   const zone = ZONES[zoneId]
   const currentBait = BAITS[selectedBait]
   const nearbyLandmark = findNearbyLandmark(playerX)
@@ -1091,234 +1205,643 @@ export function GameWorldStage({
         }
         rodColor={rodTier.color}
         ferryAnim={ferryAnim}
+        isTouchMode={isTouchMode}
         onWorldPointerDown={handleWorldPointerDown}
         onWorldPointerUp={handleWorldPointerUp}
         onWorldPointerLeave={handleWorldPointerUp}
       />
 
-      {/* Responsive Top HUD Overlay */}
-      <div
-        className="pointer-events-none absolute top-2.5 right-2.5 left-2.5 flex flex-wrap items-start justify-between gap-2"
-        onPointerDown={(e) => e.stopPropagation()}
-      >
-        <div className="flex flex-col items-start gap-1.5">
-          <div className="sdv-parchment pointer-events-auto w-[312px] rounded-md p-2 sm:w-[368px]">
-            <div className="mb-1.5 flex items-center justify-between gap-2 border-b border-[#cfa76a] pb-1">
-              <div className="flex min-w-0 items-center gap-1.5">
+      {/* Compact Mobile Top HUD (Portrait 2-row OR Landscape 1-row) */}
+      {isTouchMode && (
+        <div
+          className="pointer-events-none absolute top-0 right-0 left-0 z-20 flex flex-col gap-1.5 pr-[max(0.5rem,env(safe-area-inset-right))] pl-[max(0.5rem,env(safe-area-inset-left))] pt-[max(0.4rem,env(safe-area-inset-top))]"
+          onPointerDown={(e) => e.stopPropagation()}
+        >
+          {isLandscapeCompact ? (
+            /* Ultra-Slim 1-Row Landscape Top Bar */
+            <div className="sdv-wood pointer-events-auto flex items-center justify-between gap-1.5 rounded-md px-1.5 py-1">
+              <div className="flex min-w-0 items-center gap-1">
                 <span
-                  className="inline-block h-2.5 w-2.5 shrink-0 rounded-xs border border-[#3a1c0a]"
-                  style={{ backgroundColor: rodTier.color }}
-                />
-                <span className="truncate text-xs font-black text-[#3b1e0a]">
-                  {rodTier.thaiName}
+                  className={`inline-flex shrink-0 items-center gap-0.5 rounded-xs border px-1.5 py-0.5 text-[10px] font-black ${zone.badgeClass}`}
+                >
+                  <Waves className="h-2.5 w-2.5" />
+                  {zoneId === 'kub-river' ? 'KUB' : 'SOL'}
                 </span>
-              </div>
-              {rarestOdds > 0 && (
-                <span className="inline-flex shrink-0 items-center gap-1 rounded-sm border border-amber-500/80 bg-amber-100/90 px-1.5 py-0.5 font-mono text-[10px] font-black text-[#78350f]">
-                  <Trophy className="h-3 w-3 text-amber-600" />
-                  Best {formatOdds(rarestOdds)}
-                </span>
-              )}
-            </div>
 
-            <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-4">
-              <div className="sdv-card rounded-sm px-2 py-1">
-                <div className="flex items-center gap-1 text-[9px] font-extrabold tracking-wide text-[#6b3a1e] uppercase">
-                  <Sparkles className="h-3 w-3 text-[#15803d]" />
-                  <span>LUCK</span>
+                <div className="sdv-card flex shrink-0 items-center gap-0.5 rounded-xs px-1.5 py-0.5 font-mono text-[11px] font-black">
+                  <img src={UI_ASSETS.coinIcon} alt="" className="h-3.5 w-3.5 object-contain" />
+                  <span>{gold.toLocaleString()}G</span>
                 </div>
-                <div className="font-mono text-xs font-black text-[#15803d]">
-                  x{totalLuck.toFixed(2)}
-                </div>
-              </div>
 
-              <div className="sdv-card rounded-sm px-2 py-1">
-                <div className="flex items-center gap-1 text-[9px] font-extrabold tracking-wide text-[#6b3a1e]">
-                  <Anchor className="h-3 w-3 text-[#0369a1]" />
-                  <span>ลึกสุด</span>
+                <div className="sdv-card flex shrink-0 items-center gap-0.5 rounded-xs px-1.5 py-0.5 font-mono text-[10px] font-black text-[#b45309]">
+                  <Fish className="h-3 w-3 text-[#b45309]" />
+                  <span>x{baitCount}</span>
                 </div>
-                <div className="font-mono text-xs font-black text-[#0369a1]">
-                  {maxDepth}m
-                </div>
-              </div>
 
-              <div className="sdv-card rounded-sm px-2 py-1">
-                <div className="flex items-center gap-1 text-[9px] font-extrabold tracking-wide text-[#6b3a1e] uppercase">
-                  <Zap className="h-3 w-3 text-[#b45309]" />
-                  <span>SPEED</span>
+                <div className="sdv-card flex shrink-0 items-center gap-0.5 rounded-xs px-1.5 py-0.5 font-mono text-[10px] font-extrabold">
+                  <img src={UI_ASSETS.fishdexIcon} alt="" className="h-3.5 w-3.5 object-contain" />
+                  <span>
+                    {discoveredCount}/{FISH_SPECIES.length}
+                  </span>
                 </div>
-                <div className="font-mono text-xs font-black text-[#b45309]">
-                  {effectiveSpeed.toFixed(2)}x
-                </div>
-              </div>
 
-              <div
-                className={`sdv-card rounded-sm px-2 py-1 ${
-                  nextCastIsBonus ? '!border-amber-500 !bg-amber-50 ring-1 ring-amber-400' : ''
-                }`}
-              >
-                <div className="text-[9px] font-extrabold tracking-wide text-[#6b3a1e] uppercase">
-                  BONUS
-                </div>
-                <div
-                  className={`font-mono text-xs font-black ${
-                    nextCastIsBonus ? 'text-[#b45309]' : 'text-[#0e7490]'
+                <button
+                  type="button"
+                  onClick={() => setMobileStatsExpanded((prev) => !prev)}
+                  className={`sdv-card flex shrink-0 cursor-pointer items-center gap-1 rounded-xs px-1.5 py-0.5 text-[10px] font-black ${
+                    nextCastIsBonus ? 'ring-1 ring-amber-400' : ''
                   }`}
                 >
-                  {castInCycle}/{RNG_LOOP_BALANCE.bonusRollInterval}
-                </div>
-                <div className="mt-0.5 h-1.5 w-full overflow-hidden rounded-full bg-[#e5cc99]">
-                  <div
-                    className={`h-full transition-[width] duration-150 ${
-                      nextCastIsBonus ? 'bg-amber-500' : 'bg-cyan-600'
-                    }`}
-                    style={{
-                      width: `${Math.round(
-                        (castInCycle / RNG_LOOP_BALANCE.bonusRollInterval) * 100
-                      )}%`,
-                    }}
+                  <span
+                    className="inline-block h-2 w-2 shrink-0 rounded-xs border border-[#3a1c0a]"
+                    style={{ backgroundColor: rodTier.color }}
                   />
+                  <span className="font-mono text-[#15803d]">x{totalLuck.toFixed(1)}</span>
+                  <span className="text-[#9a6b3a]">·</span>
+                  <span className="font-mono text-[#0369a1]">{maxDepth}m</span>
+                  <span className="text-[#9a6b3a]">·</span>
+                  <span className="font-mono text-[#b45309]">{effectiveSpeed.toFixed(1)}x</span>
+                  <span className="text-[#9a6b3a]">·</span>
+                  <span
+                    className={`font-mono ${
+                      nextCastIsBonus ? 'text-[#b45309]' : 'text-[#0e7490]'
+                    }`}
+                  >
+                    ★{castInCycle}/{RNG_LOOP_BALANCE.bonusRollInterval}
+                  </span>
+                  {mobileStatsExpanded ? (
+                    <ChevronUp className="h-3 w-3 shrink-0 text-[#6b3a1e]" />
+                  ) : (
+                    <ChevronDown className="h-3 w-3 shrink-0 text-[#6b3a1e]" />
+                  )}
+                </button>
+              </div>
+
+              <div className="flex shrink-0 items-center gap-1">
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (phaseRef.current === 'ESCAPED') {
+                      setEscapeReason('')
+                      updatePhase('IDLE')
+                    }
+                    setAutoFish((prev) => !prev)
+                  }}
+                  className={`sdv-btn flex cursor-pointer items-center gap-1 rounded-xs px-1.5 py-0.5 text-[10px] font-black ${
+                    autoFish ? 'sdv-btn-green' : 'sdv-btn-wood'
+                  }`}
+                >
+                  {autoFish ? (
+                    <Square className="h-2.5 w-2.5 fill-current" />
+                  ) : (
+                    <Play className="h-2.5 w-2.5 fill-current" />
+                  )}
+                  <span>Auto</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={onCycleAutoSell}
+                  className={`sdv-btn cursor-pointer rounded-xs px-1.5 py-0.5 text-[10px] font-extrabold ${
+                    autoSellBelowOdds > 0 ? 'sdv-btn-gold' : 'sdv-btn-wood'
+                  }`}
+                >
+                  {autoSellBelowOdds > 0 ? `<1/${autoSellBelowOdds}` : 'Sell'}
+                </button>
+
+                <button
+                  type="button"
+                  onClick={onOpenWeb3Hub}
+                  title={evmAddress ? shortenAddress(evmAddress) : 'Web3 / Crate'}
+                  className={`sdv-btn flex cursor-pointer items-center gap-1 rounded-xs px-1.5 py-0.5 text-[10px] font-black ${
+                    evmAddress ? 'sdv-btn-green' : 'sdv-btn-gold'
+                  }`}
+                >
+                  <img src={UI_ASSETS.crateIcon} alt="" className="h-3.5 w-3.5 object-contain" />
+                  <span>{evmAddress ? 'Web3' : 'Crate'}</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={onToggleMute}
+                  title={muted ? 'เปิดเสียง' : 'ปิดเสียง'}
+                  className="sdv-btn sdv-btn-wood cursor-pointer rounded-xs p-1"
+                >
+                  {muted ? (
+                    <VolumeX className="h-3.5 w-3.5 text-[#d6b793]" />
+                  ) : (
+                    <Volume2 className="h-3.5 w-3.5 text-[#fde68a]" />
+                  )}
+                </button>
+
+                <button
+                  type="button"
+                  onClick={onResetSave}
+                  title="รีเซ็ตเซฟ"
+                  className={`sdv-btn cursor-pointer rounded-xs px-1.5 py-0.5 text-[10px] font-extrabold ${
+                    confirmReset ? 'bg-rose-600 text-white' : 'sdv-btn-wood'
+                  }`}
+                >
+                  {confirmReset ? 'Reset?' : <RotateCcw className="h-3.5 w-3.5" />}
+                </button>
+              </div>
+            </div>
+          ) : (
+            /* Portrait 2-Row Compact Top HUD */
+            <>
+              <div className="sdv-wood pointer-events-auto flex items-center justify-between gap-1 rounded-md px-1.5 py-1">
+                <div className="flex min-w-0 items-center gap-1 overflow-x-auto">
+                  <span
+                    className={`inline-flex shrink-0 items-center gap-0.5 rounded-xs border px-1.5 py-0.5 text-[10px] font-black ${zone.badgeClass}`}
+                  >
+                    <Waves className="h-2.5 w-2.5" />
+                    {zoneId === 'kub-river' ? 'KUB' : 'SOL'}
+                  </span>
+
+                  <div className="sdv-card flex shrink-0 items-center gap-0.5 rounded-xs px-1.5 py-0.5 font-mono text-[11px] font-black">
+                    <img src={UI_ASSETS.coinIcon} alt="" className="h-3.5 w-3.5 object-contain" />
+                    <span>{gold.toLocaleString()}G</span>
+                  </div>
+
+                  <div className="sdv-card flex shrink-0 items-center gap-0.5 rounded-xs px-1.5 py-0.5 font-mono text-[10px] font-black text-[#b45309]">
+                    <Fish className="h-3 w-3 text-[#b45309]" />
+                    <span>x{baitCount}</span>
+                  </div>
+
+                  <div className="sdv-card flex shrink-0 items-center gap-0.5 rounded-xs px-1.5 py-0.5 font-mono text-[10px] font-extrabold">
+                    <img src={UI_ASSETS.fishdexIcon} alt="" className="h-3.5 w-3.5 object-contain" />
+                    <span>
+                      {discoveredCount}/{FISH_SPECIES.length}
+                    </span>
+                  </div>
+                </div>
+
+                <div className="flex shrink-0 items-center gap-1">
+                  <button
+                    type="button"
+                    onClick={onOpenWeb3Hub}
+                    title={evmAddress ? shortenAddress(evmAddress) : 'Web3 / Crate'}
+                    className={`sdv-btn flex cursor-pointer items-center gap-1 rounded-xs px-1.5 py-1 text-[10px] font-black ${
+                      evmAddress ? 'sdv-btn-green' : 'sdv-btn-gold'
+                    }`}
+                  >
+                    <img src={UI_ASSETS.crateIcon} alt="" className="h-3.5 w-3.5 object-contain" />
+                    <span>{evmAddress ? 'Web3' : 'Crate'}</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={onToggleMute}
+                    title={muted ? 'เปิดเสียง' : 'ปิดเสียง'}
+                    className="sdv-btn sdv-btn-wood cursor-pointer rounded-xs p-1"
+                  >
+                    {muted ? (
+                      <VolumeX className="h-3.5 w-3.5 text-[#d6b793]" />
+                    ) : (
+                      <Volume2 className="h-3.5 w-3.5 text-[#fde68a]" />
+                    )}
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={onResetSave}
+                    title="รีเซ็ตเซฟ"
+                    className={`sdv-btn cursor-pointer rounded-xs px-1.5 py-1 text-[10px] font-extrabold ${
+                      confirmReset ? 'bg-rose-600 text-white' : 'sdv-btn-wood'
+                    }`}
+                  >
+                    {confirmReset ? 'Reset?' : <RotateCcw className="h-3.5 w-3.5" />}
+                  </button>
+                </div>
+              </div>
+
+              <div className="flex items-center justify-between gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setMobileStatsExpanded((prev) => !prev)}
+                  className={`sdv-parchment pointer-events-auto flex min-w-0 items-center gap-1.5 rounded-md px-2 py-1 text-[10px] font-black ${
+                    nextCastIsBonus ? 'ring-1 ring-amber-400' : ''
+                  }`}
+                >
+                  <span
+                    className="inline-block h-2 w-2 shrink-0 rounded-xs border border-[#3a1c0a]"
+                    style={{ backgroundColor: rodTier.color }}
+                  />
+                  <span className="font-mono text-[#15803d]">x{totalLuck.toFixed(1)}</span>
+                  <span className="text-[#9a6b3a]">·</span>
+                  <span className="font-mono text-[#0369a1]">{maxDepth}m</span>
+                  <span className="text-[#9a6b3a]">·</span>
+                  <span className="font-mono text-[#b45309]">{effectiveSpeed.toFixed(1)}x</span>
+                  <span className="text-[#9a6b3a]">·</span>
+                  <span
+                    className={`font-mono ${
+                      nextCastIsBonus ? 'text-[#b45309]' : 'text-[#0e7490]'
+                    }`}
+                  >
+                    ★{castInCycle}/{RNG_LOOP_BALANCE.bonusRollInterval}
+                  </span>
+                  {mobileStatsExpanded ? (
+                    <ChevronUp className="h-3 w-3 shrink-0 text-[#6b3a1e]" />
+                  ) : (
+                    <ChevronDown className="h-3 w-3 shrink-0 text-[#6b3a1e]" />
+                  )}
+                </button>
+
+                <div className="pointer-events-auto flex shrink-0 items-center gap-1">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (phaseRef.current === 'ESCAPED') {
+                        setEscapeReason('')
+                        updatePhase('IDLE')
+                      }
+                      setAutoFish((prev) => !prev)
+                    }}
+                    className={`sdv-btn flex cursor-pointer items-center gap-1 rounded-xs px-2 py-1 text-[10px] font-black ${
+                      autoFish ? 'sdv-btn-green' : 'sdv-btn-wood'
+                    }`}
+                  >
+                    {autoFish ? (
+                      <>
+                        <Square className="h-2.5 w-2.5 fill-current" />
+                        Auto
+                      </>
+                    ) : (
+                      <>
+                        <Play className="h-2.5 w-2.5 fill-current" />
+                        Auto
+                      </>
+                    )}
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={onCycleAutoSell}
+                    className={`sdv-btn cursor-pointer rounded-xs px-2 py-1 text-[10px] font-extrabold ${
+                      autoSellBelowOdds > 0 ? 'sdv-btn-gold' : 'sdv-btn-wood'
+                    }`}
+                  >
+                    {autoSellBelowOdds > 0 ? `<1/${autoSellBelowOdds}` : 'Sell: OFF'}
+                  </button>
+                </div>
+              </div>
+            </>
+          )}
+
+          {/* Expandable Mobile Rod & Bag Details Drawer */}
+          {mobileStatsExpanded && (
+            <div className="sdv-parchment pointer-events-auto max-w-[360px] rounded-md p-2 shadow-lg">
+              <div className="mb-1.5 flex items-center justify-between gap-2 border-b border-[#cfa76a] pb-1">
+                <div className="flex min-w-0 items-center gap-1.5">
+                  <span
+                    className="inline-block h-2.5 w-2.5 shrink-0 rounded-xs border border-[#3a1c0a]"
+                    style={{ backgroundColor: rodTier.color }}
+                  />
+                  <span className="truncate text-xs font-black text-[#3b1e0a]">
+                    {rodTier.thaiName}
+                  </span>
+                </div>
+                {rarestOdds > 0 && (
+                  <span className="inline-flex shrink-0 items-center gap-1 rounded-xs border border-amber-500/80 bg-amber-100/90 px-1.5 py-0.5 font-mono text-[10px] font-black text-[#78350f]">
+                    <Trophy className="h-3 w-3 text-amber-600" />
+                    {formatOdds(rarestOdds)}
+                  </span>
+                )}
+              </div>
+              <div className="flex flex-wrap items-center justify-between gap-1.5 text-[11px] font-extrabold text-[#4a2610]">
+                <span>
+                  เหยื่อ: <span className="text-[#b45309]">{currentBait.name} x{baitCount}</span>
+                </span>
+                <span className="inline-flex items-center gap-1 font-mono text-[#0369a1]">
+                  <Backpack className="h-3 w-3" />
+                  กระเป๋า {bagCount} ตัว
+                </span>
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Desktop Top HUD Overlay */}
+      {!isTouchMode && (
+        <div
+          className="pointer-events-none absolute top-2.5 right-2.5 left-2.5 flex flex-wrap items-start justify-between gap-2"
+          onPointerDown={(e) => e.stopPropagation()}
+        >
+          <div className="flex flex-col items-start gap-1.5">
+            <div className="sdv-parchment pointer-events-auto w-[368px] rounded-md p-2">
+              <div className="mb-1.5 flex items-center justify-between gap-2 border-b border-[#cfa76a] pb-1">
+                <div className="flex min-w-0 items-center gap-1.5">
+                  <span
+                    className="inline-block h-2.5 w-2.5 shrink-0 rounded-xs border border-[#3a1c0a]"
+                    style={{ backgroundColor: rodTier.color }}
+                  />
+                  <span className="truncate text-xs font-black text-[#3b1e0a]">
+                    {rodTier.thaiName}
+                  </span>
+                </div>
+                {rarestOdds > 0 && (
+                  <span className="inline-flex shrink-0 items-center gap-1 rounded-sm border border-amber-500/80 bg-amber-100/90 px-1.5 py-0.5 font-mono text-[10px] font-black text-[#78350f]">
+                    <Trophy className="h-3 w-3 text-amber-600" />
+                    Best {formatOdds(rarestOdds)}
+                  </span>
+                )}
+              </div>
+
+              <div className="grid grid-cols-4 gap-1.5">
+                <div className="sdv-card rounded-sm px-2 py-1">
+                  <div className="flex items-center gap-1 text-[9px] font-extrabold tracking-wide text-[#6b3a1e] uppercase">
+                    <Sparkles className="h-3 w-3 text-[#15803d]" />
+                    <span>LUCK</span>
+                  </div>
+                  <div className="font-mono text-xs font-black text-[#15803d]">
+                    x{totalLuck.toFixed(2)}
+                  </div>
+                </div>
+
+                <div className="sdv-card rounded-sm px-2 py-1">
+                  <div className="flex items-center gap-1 text-[9px] font-extrabold tracking-wide text-[#6b3a1e]">
+                    <Anchor className="h-3 w-3 text-[#0369a1]" />
+                    <span>ลึกสุด</span>
+                  </div>
+                  <div className="font-mono text-xs font-black text-[#0369a1]">
+                    {maxDepth}m
+                  </div>
+                </div>
+
+                <div className="sdv-card rounded-sm px-2 py-1">
+                  <div className="flex items-center gap-1 text-[9px] font-extrabold tracking-wide text-[#6b3a1e] uppercase">
+                    <Zap className="h-3 w-3 text-[#b45309]" />
+                    <span>SPEED</span>
+                  </div>
+                  <div className="font-mono text-xs font-black text-[#b45309]">
+                    {effectiveSpeed.toFixed(2)}x
+                  </div>
+                </div>
+
+                <div
+                  className={`sdv-card rounded-sm px-2 py-1 ${
+                    nextCastIsBonus ? '!border-amber-500 !bg-amber-50 ring-1 ring-amber-400' : ''
+                  }`}
+                >
+                  <div className="text-[9px] font-extrabold tracking-wide text-[#6b3a1e] uppercase">
+                    BONUS
+                  </div>
+                  <div
+                    className={`font-mono text-xs font-black ${
+                      nextCastIsBonus ? 'text-[#b45309]' : 'text-[#0e7490]'
+                    }`}
+                  >
+                    {castInCycle}/{RNG_LOOP_BALANCE.bonusRollInterval}
+                  </div>
+                  <div className="mt-0.5 h-1.5 w-full overflow-hidden rounded-full bg-[#e5cc99]">
+                    <div
+                      className={`h-full transition-[width] duration-150 ${
+                        nextCastIsBonus ? 'bg-amber-500' : 'bg-cyan-600'
+                      }`}
+                      style={{
+                        width: `${Math.round(
+                          (castInCycle / RNG_LOOP_BALANCE.bonusRollInterval) * 100
+                        )}%`,
+                      }}
+                    />
+                  </div>
                 </div>
               </div>
             </div>
-          </div>
 
-          <div className="pointer-events-auto flex flex-wrap items-center gap-1.5">
-            <button
-              type="button"
-              title={`โหมดตกอัตโนมัติ (ความเร็ว ${RNG_LOOP_BALANCE.autoFishSpeedMultiplier}x)`}
-              onClick={() => {
-                if (phaseRef.current === 'ESCAPED') {
-                  setEscapeReason('')
-                  updatePhase('IDLE')
-                }
-                setAutoFish((prev) => !prev)
-              }}
-              className={`sdv-btn flex cursor-pointer items-center gap-1 rounded-sm px-2.5 py-1 text-[11px] font-black ${
-                autoFish ? 'sdv-btn-green' : 'sdv-btn-wood'
-              }`}
-            >
-              {autoFish ? (
-                <>
-                  <Square className="h-3 w-3 fill-current" />
-                  Auto-Fish: ON
-                </>
-              ) : (
-                <>
-                  <Play className="h-3 w-3 fill-current" />
-                  Auto-Fish: OFF
-                </>
-              )}
-            </button>
+            <div className="pointer-events-auto flex flex-wrap items-center gap-1.5">
+              <button
+                type="button"
+                title={`โหมดตกอัตโนมัติ (ความเร็ว ${RNG_LOOP_BALANCE.autoFishSpeedMultiplier}x)`}
+                onClick={() => {
+                  if (phaseRef.current === 'ESCAPED') {
+                    setEscapeReason('')
+                    updatePhase('IDLE')
+                  }
+                  setAutoFish((prev) => !prev)
+                }}
+                className={`sdv-btn flex cursor-pointer items-center gap-1 rounded-sm px-2.5 py-1 text-[11px] font-black ${
+                  autoFish ? 'sdv-btn-green' : 'sdv-btn-wood'
+                }`}
+              >
+                {autoFish ? (
+                  <>
+                    <Square className="h-3 w-3 fill-current" />
+                    Auto-Fish: ON
+                  </>
+                ) : (
+                  <>
+                    <Play className="h-3 w-3 fill-current" />
+                    Auto-Fish: OFF
+                  </>
+                )}
+              </button>
 
-            <button
-              type="button"
-              onClick={onCycleAutoSell}
-              title="ขายอัตโนมัติเฉพาะปลาที่สุ่มง่ายกว่าเกณฑ์ (ยกเว้นพันธุ์ใหม่, ไชนี่ และ 1 in 500+)"
-              className={`sdv-btn cursor-pointer rounded-sm px-2.5 py-1 text-[11px] font-extrabold ${
-                autoSellBelowOdds > 0 ? 'sdv-btn-gold' : 'sdv-btn-wood'
-              }`}
-            >
-              {autoSellBelowOdds > 0
-                ? `Auto-Sell < 1 in ${autoSellBelowOdds}`
-                : 'Auto-Sell: OFF'}
-            </button>
-          </div>
-
-          <div className="hidden rounded-sm border border-[#3a1c0a] bg-[#1a110b]/75 px-2 py-0.5 text-[11px] font-semibold text-[#f3d9b1] sm:block">
-            A/D เดิน · Space กระโดด · E เข้าร้าน · กดค้างคลิกน้ำ (หรือ F) กะความลึกตกปลา
-          </div>
-        </div>
-
-        <div className="flex flex-col items-end gap-1.5">
-          <div className="sdv-hud-bar pointer-events-auto flex flex-wrap items-center gap-1.5 rounded-md px-1.5 py-0.5 sm:px-2 sm:py-1">
-            <span
-              className={`inline-flex items-center gap-1 rounded-sm border px-2 py-0.5 text-[11px] font-extrabold ${zone.badgeClass}`}
-            >
-              <Waves className="h-3 w-3" />
-              {zone.name} · {zone.apexLabel}
-            </span>
-
-            <div className="sdv-card flex items-center gap-1 rounded-sm px-2 py-0.5 font-mono text-xs font-black">
-              <img src={UI_ASSETS.coinIcon} alt="" className="h-4 w-4 object-contain" />
-              <span>{gold.toLocaleString()}G</span>
+              <button
+                type="button"
+                onClick={onCycleAutoSell}
+                title="ขายอัตโนมัติเฉพาะปลาที่สุ่มง่ายกว่าเกณฑ์ (ยกเว้นพันธุ์ใหม่, ไชนี่ และ 1 in 500+)"
+                className={`sdv-btn cursor-pointer rounded-sm px-2.5 py-1 text-[11px] font-extrabold ${
+                  autoSellBelowOdds > 0 ? 'sdv-btn-gold' : 'sdv-btn-wood'
+                }`}
+              >
+                {autoSellBelowOdds > 0
+                  ? `Auto-Sell < 1 in ${autoSellBelowOdds}`
+                  : 'Auto-Sell: OFF'}
+              </button>
             </div>
 
-            <div className="sdv-card hidden items-center gap-1 rounded-sm px-2 py-0.5 text-[11px] font-extrabold sm:flex">
-              <span>{currentBait.name}</span>
-              <span className="font-mono text-[#b45309]">x{baitCount}</span>
+            <div className="rounded-sm border border-[#3a1c0a] bg-[#1a110b]/75 px-2 py-0.5 text-[11px] font-semibold text-[#f3d9b1]">
+              A/D เดิน · Space กระโดด · E เข้าร้าน · กดค้างคลิกน้ำ (หรือ F) กะความลึกตกปลา
             </div>
+          </div>
 
-            <div className="sdv-card hidden items-center gap-1 rounded-sm px-2 py-0.5 font-mono text-[11px] font-extrabold md:flex">
-              <Backpack className="h-3 w-3 text-[#0369a1]" />
-              <span>{bagCount}</span>
-            </div>
-
-            <div className="sdv-card flex items-center gap-1 rounded-sm px-2 py-0.5 font-mono text-[11px] font-extrabold">
-              <img src={UI_ASSETS.fishdexIcon} alt="" className="h-4 w-4 object-contain" />
-              <span>
-                {discoveredCount}/{FISH_SPECIES.length}
+          <div className="flex flex-col items-end gap-1.5">
+            <div className="sdv-hud-bar pointer-events-auto flex flex-wrap items-center gap-1.5 rounded-md px-2 py-1">
+              <span
+                className={`inline-flex items-center gap-1 rounded-sm border px-2 py-0.5 text-[11px] font-extrabold ${zone.badgeClass}`}
+              >
+                <Waves className="h-3 w-3" />
+                {zone.name} · {zone.apexLabel}
               </span>
+
+              <div className="sdv-card flex items-center gap-1 rounded-sm px-2 py-0.5 font-mono text-xs font-black">
+                <img src={UI_ASSETS.coinIcon} alt="" className="h-4 w-4 object-contain" />
+                <span>{gold.toLocaleString()}G</span>
+              </div>
+
+              <div className="sdv-card flex items-center gap-1 rounded-sm px-2 py-0.5 text-[11px] font-extrabold">
+                <span>{currentBait.name}</span>
+                <span className="font-mono text-[#b45309]">x{baitCount}</span>
+              </div>
+
+              <div className="sdv-card flex items-center gap-1 rounded-sm px-2 py-0.5 font-mono text-[11px] font-extrabold">
+                <Backpack className="h-3 w-3 text-[#0369a1]" />
+                <span>{bagCount}</span>
+              </div>
+
+              <div className="sdv-card flex items-center gap-1 rounded-sm px-2 py-0.5 font-mono text-[11px] font-extrabold">
+                <img src={UI_ASSETS.fishdexIcon} alt="" className="h-4 w-4 object-contain" />
+                <span>
+                  {discoveredCount}/{FISH_SPECIES.length}
+                </span>
+              </div>
+
+              <button
+                type="button"
+                onClick={onOpenWeb3Hub}
+                className={`sdv-btn flex cursor-pointer items-center gap-1 rounded-sm px-2 py-1 text-[11px] font-black ${
+                  evmAddress ? 'sdv-btn-green' : 'sdv-btn-gold'
+                }`}
+              >
+                <img src={UI_ASSETS.crateIcon} alt="" className="h-4 w-4 object-contain" />
+                <span>{evmAddress ? shortenAddress(evmAddress) : 'Web3 / Crate'}</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={onToggleMute}
+                title={muted ? 'เปิดเสียง' : 'ปิดเสียง'}
+                className="sdv-btn sdv-btn-wood cursor-pointer rounded-sm p-1"
+              >
+                {muted ? (
+                  <VolumeX className="h-3.5 w-3.5 text-[#d6b793]" />
+                ) : (
+                  <Volume2 className="h-3.5 w-3.5 text-[#fde68a]" />
+                )}
+              </button>
+
+              <button
+                type="button"
+                onClick={onResetSave}
+                title="รีเซ็ตเซฟ"
+                className={`sdv-btn cursor-pointer rounded-sm px-1.5 py-1 text-[10px] font-extrabold ${
+                  confirmReset ? 'bg-rose-600 text-white' : 'sdv-btn-wood'
+                }`}
+              >
+                {confirmReset ? 'Reset?' : <RotateCcw className="h-3.5 w-3.5" />}
+              </button>
             </div>
+          </div>
+        </div>
+      )}
 
+      {/* Mobile Touch Controls: Left/Right D-Pad + Contextual Action & Jump */}
+      {isTouchMode && !isFishingBusy && !isFerrySailing && (
+        <div
+          className="pointer-events-none fixed right-0 bottom-0 left-0 z-20 flex items-end justify-between pr-[max(0.75rem,env(safe-area-inset-right))] pb-[max(0.65rem,env(safe-area-inset-bottom))] pl-[max(0.75rem,env(safe-area-inset-left))]"
+          onPointerDown={(e) => e.stopPropagation()}
+        >
+          {/* Left / Right Walk D-Pad */}
+          <div className="pointer-events-auto flex items-center gap-2">
             <button
               type="button"
-              onClick={onOpenWeb3Hub}
-              className={`sdv-btn flex cursor-pointer items-center gap-1 rounded-sm px-2 py-1 text-[11px] font-black ${
-                evmAddress ? 'sdv-btn-green' : 'sdv-btn-gold'
+              aria-label="เดินซ้าย"
+              onPointerDown={(e) => startDpadMove('left', e)}
+              onPointerUp={(e) => stopDpadMove('left', e)}
+              onPointerCancel={(e) => stopDpadMove('left', e)}
+              className={`sdv-btn flex items-center justify-center rounded-xl select-none touch-none ${
+                isLandscapeCompact ? 'h-11 w-11' : 'h-12 w-12'
+              } ${
+                dpadDir === 'left'
+                  ? 'sdv-btn-gold scale-95 opacity-100'
+                  : 'sdv-btn-wood opacity-85'
               }`}
             >
-              <img src={UI_ASSETS.crateIcon} alt="" className="h-4 w-4 object-contain" />
-              <span>{evmAddress ? shortenAddress(evmAddress) : 'Web3 / Crate'}</span>
+              <ChevronLeft className="h-6 w-6" />
             </button>
-
             <button
               type="button"
-              onClick={onToggleMute}
-              title={muted ? 'เปิดเสียง' : 'ปิดเสียง'}
-              className="sdv-btn sdv-btn-wood cursor-pointer rounded-sm p-1"
+              aria-label="เดินขวา"
+              onPointerDown={(e) => startDpadMove('right', e)}
+              onPointerUp={(e) => stopDpadMove('right', e)}
+              onPointerCancel={(e) => stopDpadMove('right', e)}
+              className={`sdv-btn flex items-center justify-center rounded-xl select-none touch-none ${
+                isLandscapeCompact ? 'h-11 w-11' : 'h-12 w-12'
+              } ${
+                dpadDir === 'right'
+                  ? 'sdv-btn-gold scale-95 opacity-100'
+                  : 'sdv-btn-wood opacity-85'
+              }`}
             >
-              {muted ? (
-                <VolumeX className="h-3.5 w-3.5 text-[#d6b793]" />
-              ) : (
-                <Volume2 className="h-3.5 w-3.5 text-[#fde68a]" />
+              <ChevronRight className="h-6 w-6" />
+            </button>
+          </div>
+
+          {/* Contextual Action Button + Jump */}
+          <div className="pointer-events-auto flex items-center gap-2">
+            {nearbyLandmark && nearbyLandmark.id === 'fishing-spot' && (
+              <button
+                type="button"
+                onPointerDown={(e) => {
+                  e.preventDefault()
+                  e.stopPropagation()
+                  beginCharge()
+                }}
+                className={`sdv-btn sdv-btn-gold flex items-center gap-1.5 rounded-xl px-4 text-xs font-black select-none touch-none shadow-lg ${
+                  isLandscapeCompact ? 'h-11' : 'h-12'
+                }`}
+              >
+                <Fish className="h-4 w-4" />
+                <span>กดค้างตกปลา</span>
+              </button>
+            )}
+
+            {nearbyLandmark && nearbyLandmark.id === 'ferry' && (
+              <button
+                type="button"
+                onClick={() => triggerLandmarkInteraction('ferry')}
+                className={`sdv-btn sdv-btn-gold flex items-center gap-1.5 rounded-xl px-3.5 text-xs font-black select-none shadow-lg ${
+                  isLandscapeCompact ? 'h-11' : 'h-12'
+                }`}
+              >
+                <Ship className="h-4 w-4" />
+                <span>ข้ามโซน</span>
+              </button>
+            )}
+
+            {nearbyLandmark &&
+              nearbyLandmark.id !== 'fishing-spot' &&
+              nearbyLandmark.id !== 'ferry' && (
+                <button
+                  type="button"
+                  onClick={() => triggerLandmarkInteraction(nearbyLandmark.id)}
+                  className={`sdv-btn sdv-btn-gold flex items-center gap-1.5 rounded-xl px-3.5 text-xs font-black select-none shadow-lg ${
+                    isLandscapeCompact ? 'h-11' : 'h-12'
+                  }`}
+                >
+                  <Store className="h-4 w-4" />
+                  <span>{nearbyLandmark.shortLabel}</span>
+                </button>
               )}
-            </button>
 
             <button
               type="button"
-              onClick={onResetSave}
-              title="รีเซ็ตเซฟ"
-              className={`sdv-btn cursor-pointer rounded-sm px-1.5 py-1 text-[10px] font-extrabold ${
-                confirmReset ? 'bg-rose-600 text-white' : 'sdv-btn-wood'
+              onPointerDown={(e) => {
+                e.preventDefault()
+                e.stopPropagation()
+                triggerJump()
+              }}
+              aria-label="กระโดด"
+              className={`sdv-btn sdv-btn-wood flex items-center justify-center rounded-xl opacity-85 select-none touch-none ${
+                isLandscapeCompact ? 'h-11 w-11' : 'h-12 w-12'
               }`}
             >
-              {confirmReset ? 'Reset?' : <RotateCcw className="h-3.5 w-3.5" />}
+              <ArrowUp className="h-5 w-5" />
             </button>
           </div>
         </div>
-      </div>
-
-      {/* Touch-Device-Only Small Corner Jump Button */}
-      {!isFishingBusy && !isFerrySailing && (
-        <button
-          type="button"
-          onPointerDown={(e) => {
-            e.preventDefault()
-            e.stopPropagation()
-            triggerJump()
-          }}
-          aria-label="Jump"
-          className="sdv-btn sdv-btn-wood fixed right-4 bottom-4 z-20 flex h-11 w-11 items-center justify-center rounded-full opacity-85 md:hidden"
-        >
-          <ArrowUp className="h-5 w-5" />
-        </button>
       )}
 
       {/* Sailing Status Pill */}
       {isFerrySailing && (
-        <div className="pointer-events-none absolute top-20 left-1/2 -translate-x-1/2">
-          <div className="sdv-parchment flex items-center gap-2 rounded-md px-4 py-1.5 text-xs font-black">
+        <div
+          className={`pointer-events-none absolute left-1/2 z-20 -translate-x-1/2 ${
+            isLandscapeCompact ? 'top-14' : isTouchMode ? 'top-24' : 'top-20'
+          }`}
+        >
+          <div className="sdv-parchment flex items-center gap-2 rounded-md px-3.5 py-1.5 text-xs font-black whitespace-nowrap">
             <Waves className="h-4 w-4 text-[#0284c7]" />
             <span>กำลังล่องเรือข้ามไป {ZONES[ferryTargetZone].name}...</span>
           </div>
@@ -1328,7 +1851,7 @@ export function GameWorldStage({
       {/* CHARGING Cast Depth Gauge HUD */}
       {phase === 'CHARGING' && (
         <div
-          className="pointer-events-auto absolute bottom-5 left-4 z-20 w-[290px] sm:w-[340px]"
+          className="pointer-events-auto absolute right-3 bottom-[max(1.25rem,env(safe-area-inset-bottom))] left-3 z-20 mx-auto max-w-[340px] md:right-auto md:bottom-5 md:left-4 md:mx-0 md:w-[340px]"
           onPointerDown={(e) => e.stopPropagation()}
           onPointerUp={(e) => {
             e.stopPropagation()
@@ -1364,7 +1887,9 @@ export function GameWorldStage({
 
             <div className="flex items-center justify-between gap-2 text-[10px] font-bold">
               <span className="text-[#6b3a1e]">
-                ปล่อยคลิก / แตะ / F เพื่อเหวี่ยงเบ็ด
+                {isTouchMode
+                  ? 'ปล่อยนิ้วเพื่อเหวี่ยงเบ็ด'
+                  : 'ปล่อยคลิก / แตะ / F เพื่อเหวี่ยงเบ็ด'}
               </span>
               {isDeepChargeZone ? (
                 <span className="font-black text-amber-700">DEEP CAST!</span>
@@ -1378,14 +1903,14 @@ export function GameWorldStage({
 
       {/* ROLLING Status Pill */}
       {phase === 'ROLLING' && hookedFish && (
-        <div className="pointer-events-none absolute bottom-6 left-1/2 -translate-x-1/2">
+        <div className="pointer-events-none absolute bottom-[max(1.5rem,env(safe-area-inset-bottom))] left-1/2 z-20 max-w-[calc(100vw-1.5rem)] -translate-x-1/2 md:bottom-6">
           <div
-            className={`sdv-parchment flex items-center gap-2 rounded-md px-4 py-1.5 text-xs font-extrabold ${
+            className={`sdv-parchment flex items-center gap-2 rounded-md px-3.5 py-1.5 text-xs font-extrabold whitespace-nowrap ${
               hookedFish.wasBonusRoll ? 'ring-2 ring-cyan-400' : ''
             }`}
           >
             <Sparkles
-              className={`h-4 w-4 animate-spin ${
+              className={`h-4 w-4 shrink-0 animate-spin ${
                 hookedFish.wasBonusRoll ? 'text-cyan-600' : 'text-[#b45309]'
               }`}
             />
@@ -1401,10 +1926,10 @@ export function GameWorldStage({
         </div>
       )}
 
-      {/* REELING Minigame HUD (Docked Left so player sees bobber & fish clearly) */}
+      {/* REELING Minigame HUD (Centered on mobile with thumb Hold button, Docked Left on desktop) */}
       {phase === 'REELING' && hookedFish && (
         <div
-          className="pointer-events-auto absolute bottom-5 left-4 z-20 w-[290px] sm:w-[340px]"
+          className="pointer-events-auto absolute right-3 bottom-[max(1rem,env(safe-area-inset-bottom))] left-3 z-20 mx-auto max-w-[340px] md:right-auto md:bottom-5 md:left-4 md:mx-0 md:w-[340px]"
           onPointerDown={(e) => {
             e.stopPropagation()
             isHoldingRef.current = true
@@ -1416,11 +1941,13 @@ export function GameWorldStage({
           onPointerCancel={() => {
             isHoldingRef.current = false
           }}
-          onPointerLeave={() => {
-            isHoldingRef.current = false
+          onPointerLeave={(e) => {
+            if (e.pointerType !== 'touch') {
+              isHoldingRef.current = false
+            }
           }}
         >
-          <div className="sdv-parchment rounded-lg p-3 shadow-xl">
+          <div className="sdv-parchment rounded-lg p-3 shadow-xl select-none touch-none">
             <div className="mb-1.5 flex items-center justify-between gap-2 text-xs font-black">
               <span
                 className={`inline-flex items-center gap-1.5 ${
@@ -1478,9 +2005,38 @@ export function GameWorldStage({
               </div>
             </div>
 
-            <div className="text-[10px] font-bold text-[#6b3a1e]">
-              กดค้าง (คลิก / แตะ / F) เลี้ยงในแถบเขียว
-            </div>
+            {!isTouchMode ? (
+              <div className="text-[10px] font-bold text-[#6b3a1e]">
+                กดค้าง (คลิก / แตะ / F) เลี้ยงในแถบเขียว
+              </div>
+            ) : (
+              /* Thumb-friendly Hold-to-Reel button on mobile portrait & landscape */
+              <button
+                type="button"
+                onPointerDown={(e) => {
+                  e.preventDefault()
+                  e.stopPropagation()
+                  try {
+                    e.currentTarget.setPointerCapture(e.pointerId)
+                  } catch {
+                    // Ignore
+                  }
+                  isHoldingRef.current = true
+                }}
+                onPointerUp={(e) => {
+                  e.preventDefault()
+                  e.stopPropagation()
+                  isHoldingRef.current = false
+                }}
+                onPointerCancel={() => {
+                  isHoldingRef.current = false
+                }}
+                className="sdv-btn sdv-btn-green mt-1 flex w-full items-center justify-center gap-1.5 rounded-md py-2 text-xs font-black select-none touch-none"
+              >
+                <Fish className="h-4 w-4" />
+                <span>กดค้างดึงสาย (เลี้ยงในแถบเขียว)</span>
+              </button>
+            )}
           </div>
         </div>
       )}
@@ -1488,23 +2044,29 @@ export function GameWorldStage({
       {/* ESCAPED Feedback Card */}
       {phase === 'ESCAPED' && (
         <div
-          className="pointer-events-auto absolute bottom-5 left-4 z-20"
+          className={`pointer-events-auto absolute z-20 ${
+            isTouchMode
+              ? 'right-3 bottom-16 left-3 mx-auto max-w-[340px]'
+              : 'bottom-5 left-4'
+          }`}
           onPointerDown={(e) => e.stopPropagation()}
         >
-          <div className="sdv-parchment flex items-center gap-3 rounded-lg border-rose-500 px-3.5 py-2.5 shadow-xl">
-            <AlertTriangle className="h-5 w-5 shrink-0 text-rose-600" />
-            <div>
-              <p className="text-xs font-black text-rose-800">ปลาหลุดไปแล้ว!</p>
-              <p className="text-[11px] font-bold text-[#5c3018]">
-                {escapeReason || 'ดึงไม่ทัน ปลาสะบัดหลุด'}
-              </p>
+          <div className="sdv-parchment flex items-center justify-between gap-3 rounded-lg border-rose-500 px-3.5 py-2.5 shadow-xl">
+            <div className="flex min-w-0 items-center gap-2.5">
+              <AlertTriangle className="h-5 w-5 shrink-0 text-rose-600" />
+              <div className="min-w-0">
+                <p className="text-xs font-black text-rose-800">ปลาหลุดไปแล้ว!</p>
+                <p className="truncate text-[11px] font-bold text-[#5c3018]">
+                  {escapeReason || 'ดึงไม่ทัน ปลาสะบัดหลุด'}
+                </p>
+              </div>
             </div>
             <button
               type="button"
               onClick={() => executeCast(DEPTH_BALANCE.autoWalkChargeRatio)}
-              className="sdv-btn sdv-btn-gold cursor-pointer rounded-sm px-2.5 py-1.5 text-xs font-black"
+              className="sdv-btn sdv-btn-gold shrink-0 cursor-pointer rounded-sm px-2.5 py-1.5 text-xs font-black"
             >
-              เหวี่ยงใหม่ (F)
+              {isTouchMode ? 'เหวี่ยงใหม่' : 'เหวี่ยงใหม่ (F)'}
             </button>
           </div>
         </div>
@@ -1512,8 +2074,12 @@ export function GameWorldStage({
 
       {/* Quick Auto-Sell Feed Pill */}
       {lastRollBanner && lastBannerSpecies && (phase === 'IDLE' || phase === 'ESCAPED') && (
-        <div className="pointer-events-none absolute bottom-14 left-1/2 -translate-x-1/2">
-          <div className="sdv-parchment flex items-center gap-2 rounded-md px-3.5 py-1.5 text-xs font-black">
+        <div
+          className={`pointer-events-none absolute left-1/2 z-20 max-w-[calc(100vw-1.5rem)] -translate-x-1/2 ${
+            isTouchMode ? 'bottom-16' : 'bottom-14'
+          }`}
+        >
+          <div className="sdv-parchment flex flex-wrap items-center justify-center gap-1.5 rounded-md px-3 py-1.5 text-[11px] font-black md:flex-nowrap md:gap-2 md:px-3.5 md:text-xs">
             <span
               className={`rounded-sm border px-1.5 py-0.5 text-[10px] font-extrabold uppercase ${getTierBadgeClasses(
                 lastRollBanner.fish.tier,
@@ -1527,7 +2093,7 @@ export function GameWorldStage({
               ({formatOdds(lastRollBanner.fish.displayOdds)})
             </span>
             <span className="font-mono text-[#15803d]">
-              Auto-Sold +{lastRollBanner.soldGold}G
+              +{lastRollBanner.soldGold}G
             </span>
           </div>
         </div>

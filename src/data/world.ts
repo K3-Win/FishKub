@@ -27,6 +27,7 @@ export interface WorldLandmark {
   name: string
   shortLabel: string
   promptHint: string
+  touchPromptHint: string
 }
 
 export const LANDMARKS: WorldLandmark[] = [
@@ -39,6 +40,7 @@ export const LANDMARKS: WorldLandmark[] = [
     name: 'ท่าเรือข้ามโซน',
     shortLabel: 'เรือข้ามโซน',
     promptHint: '[E] สลับโซน KUB ↔ SOL',
+    touchPromptHint: 'เรือข้ามโซน KUB ↔ SOL',
   },
   {
     id: 'bait-shop',
@@ -49,6 +51,7 @@ export const LANDMARKS: WorldLandmark[] = [
     name: 'ร้านเหยื่อ',
     shortLabel: 'ร้านเหยื่อ',
     promptHint: '[E] เปิดร้านเหยื่อ',
+    touchPromptHint: 'ร้านเหยื่อ',
   },
   {
     id: 'rod-shop',
@@ -59,6 +62,7 @@ export const LANDMARKS: WorldLandmark[] = [
     name: 'ร้านช่างเบ็ด',
     shortLabel: 'ช่างเบ็ด',
     promptHint: '[E] อัปเกรดเบ็ด',
+    touchPromptHint: 'ร้านช่างเบ็ด',
   },
   {
     id: 'market',
@@ -69,6 +73,7 @@ export const LANDMARKS: WorldLandmark[] = [
     name: 'ตลาดปลา & สมุดปลา',
     shortLabel: 'ตลาดปลา',
     promptHint: '[E] ขายปลา / สมุดปลา',
+    touchPromptHint: 'ตลาดปลา & สมุดปลา',
   },
   {
     id: 'fishing-spot',
@@ -79,6 +84,7 @@ export const LANDMARKS: WorldLandmark[] = [
     name: 'จุดตกปลา',
     shortLabel: 'จุดตกปลา',
     promptHint: '[คลิกน้ำ / F] ตกปลา',
+    touchPromptHint: 'กดค้างปุ่มตกปลา / แตะน้ำ',
   },
 ]
 
@@ -110,6 +116,23 @@ export function findNearbyLandmark(playerX: number): WorldLandmark | null {
 export function findLandmarkAtWorldX(worldX: number): WorldLandmark | null {
   for (const lm of LANDMARKS) {
     if (Math.abs(worldX - lm.x) <= lm.width / 2 + 10) {
+      return lm
+    }
+  }
+  return null
+}
+
+export function findLandmarkAtWorldPoint(
+  worldX: number,
+  worldY: number,
+  dockTopY: number
+): WorldLandmark | null {
+  for (const lm of LANDMARKS) {
+    const halfW = lm.width / 2
+    if (Math.abs(worldX - lm.x) > halfW) continue
+    const topY = lm.id === 'fishing-spot' ? dockTopY - 115 : dockTopY - 148
+    const bottomY = lm.id === 'ferry' ? dockTopY + 34 : dockTopY + 8
+    if (worldY >= topY && worldY <= bottomY) {
       return lm
     }
   }

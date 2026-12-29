@@ -575,7 +575,7 @@ export function App() {
       )}
 
       {toast && (
-        <div className="sdv-parchment pointer-events-none fixed bottom-5 left-1/2 z-50 -translate-x-1/2 rounded-md px-4 py-1.5 text-xs font-extrabold">
+        <div className="sdv-parchment pointer-events-none fixed bottom-20 left-1/2 z-50 max-w-[calc(100vw-1.5rem)] -translate-x-1/2 rounded-md px-3.5 py-1.5 text-center text-xs font-extrabold md:bottom-5 md:px-4">
           {toast}
         </div>
       )}

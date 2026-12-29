@@ -30,6 +30,13 @@ import type { FishingPhase, RarityTier, ZoneId } from '../types/game'
 
 export type { FerryAnimationState }
 
+export interface WorldPointerPayload {
+  worldX: number
+  worldY: number
+  dockTopY: number
+  pointerType: string
+}
+
 interface WorldCanvasProps {
   zoneId: ZoneId
   playerX: number
@@ -49,7 +56,8 @@ interface WorldCanvasProps {
   hookedColor: string | null
   rodColor: string
   ferryAnim: FerryAnimationState | null
-  onWorldPointerDown: (worldX: number) => void
+  isTouchMode: boolean
+  onWorldPointerDown: (payload: WorldPointerPayload) => void
   onWorldPointerUp: () => void
   onWorldPointerLeave: () => void
 }
@@ -100,6 +108,7 @@ export function WorldCanvas({
   hookedColor,
   rodColor,
   ferryAnim,
+  isTouchMode,
   onWorldPointerDown,
   onWorldPointerUp,
   onWorldPointerLeave,
@@ -107,6 +116,7 @@ export function WorldCanvas({
   const canvasRef = useRef<HTMLCanvasElement | null>(null)
   const cameraXRef = useRef<number>(0)
   const cameraYRef = useRef<number>(0)
+  const dockTopYRef = useRef<number>(360)
 
   const stateRef = useRef({
     zoneId,
@@ -127,6 +137,7 @@ export function WorldCanvas({
     hookedColor,
     rodColor,
     ferryAnim,
+    isTouchMode,
   })
 
   useEffect(() => {
@@ -149,6 +160,7 @@ export function WorldCanvas({
       hookedColor,
       rodColor,
       ferryAnim,
+      isTouchMode,
     }
   })
 
@@ -235,11 +247,14 @@ export function WorldCanvas({
         hookedColor: curHookColor,
         rodColor: curRodColor,
         ferryAnim: curFerry,
+        isTouchMode: curTouchMode,
       } = stateRef.current
 
       const isKub = curZone === 'kub-river'
-      const waterlineY = Math.round(Math.min(h * 0.56, 440))
+      const waterlineY =
+        h <= 460 ? Math.round(h * 0.68) : Math.round(Math.min(h * 0.56, 440))
       const dockTopY = waterlineY - 16
+      dockTopYRef.current = dockTopY
       const totalWorldHeight = Math.max(h, waterlineY + UNDERWATER_DEPTH_PX + 40)
 
       if (prevPhase === 'CASTING_ANIM' && curPhase === 'ROLLING') {
@@ -278,12 +293,15 @@ export function WorldCanvas({
         curPhase === 'REELING' ||
         curPhase === 'CAUGHT_ANIM'
 
+      const fishingCenterX = (curPlayerX + CAST_TARGET_X) * 0.5
+      const fishingCamX = Math.max(0, Math.min(maxCamX, fishingCenterX - w * 0.48))
+
       const targetCamX = curFerry?.active
         ? curFerry.progress <= 0.5
           ? Math.max(0, Math.min(maxCamX, ferryBoatPos.boatX - w * 0.42))
           : 0
         : fishingLocked
-          ? maxCamX
+          ? fishingCamX
           : Math.max(0, Math.min(maxCamX, curPlayerX - w * 0.45))
 
       let targetCamY = 0
@@ -642,7 +660,12 @@ export function WorldCanvas({
         const lm = LANDMARK_BY_ID[curNearby]
         if (lm) {
           const badgeY = lm.id === 'fishing-spot' ? dockTopY - 104 : dockTopY - 160
-          drawParchmentPrompt(ctx, lm.x, badgeY + Math.sin(t * 4) * 2, lm.promptHint)
+          drawParchmentPrompt(
+            ctx,
+            lm.x,
+            badgeY + Math.sin(t * 4) * 2,
+            curTouchMode ? lm.touchPromptHint : lm.promptHint
+          )
         }
       }
 
@@ -736,28 +759,62 @@ export function WorldCanvas({
     return () => cancelAnimationFrame(rafId)
   }, [])
 
-  const clientXToWorldX = (clientX: number): number => {
+  const clientToWorldPoint = (
+    clientX: number,
+    clientY: number
+  ): { worldX: number; worldY: number } => {
     const canvas = canvasRef.current
-    if (!canvas) return stateRef.current.playerX
+    if (!canvas) {
+      return { worldX: stateRef.current.playerX, worldY: dockTopYRef.current }
+    }
     const rect = canvas.getBoundingClientRect()
-    return cameraXRef.current + (clientX - rect.left)
+    return {
+      worldX: cameraXRef.current + (clientX - rect.left),
+      worldY: cameraYRef.current + (clientY - rect.top),
+    }
   }
 
   const handlePointerDown = (e: ReactPointerEvent<HTMLCanvasElement>) => {
+    if (!e.isPrimary) return
     e.preventDefault()
-    onWorldPointerDown(clientXToWorldX(e.clientX))
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId)
+    } catch {
+      // Ignore if pointer capture is unsupported
+    }
+    const { worldX, worldY } = clientToWorldPoint(e.clientX, e.clientY)
+    onWorldPointerDown({
+      worldX,
+      worldY,
+      dockTopY: dockTopYRef.current,
+      pointerType: e.pointerType,
+    })
+  }
+
+  const handlePointerUp = (e: ReactPointerEvent<HTMLCanvasElement>) => {
+    if (!e.isPrimary) return
+    e.preventDefault()
+    if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+      try {
+        e.currentTarget.releasePointerCapture(e.pointerId)
+      } catch {
+        // Ignore
+      }
+    }
+    onWorldPointerUp()
   }
 
   return (
     <canvas
       ref={canvasRef}
       onPointerDown={handlePointerDown}
-      onPointerUp={(e) => {
-        e.preventDefault()
-        onWorldPointerUp()
-      }}
+      onPointerUp={handlePointerUp}
       onPointerCancel={onWorldPointerUp}
-      onPointerLeave={onWorldPointerLeave}
+      onPointerLeave={(e) => {
+        if (e.pointerType !== 'touch') {
+          onWorldPointerLeave()
+        }
+      }}
       className="block h-full w-full cursor-pointer select-none touch-none"
       aria-label="2D Stardew Fishing World"
     />
