@@ -143,7 +143,7 @@ export function CatchModal({
             : ['#38bdf8', '#bae6fd', '#7dd3fc']
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center overflow-hidden bg-[radial-gradient(circle_at_center,rgba(12,12,22,0.68)_0%,rgba(4,4,10,0.9)_100%)] p-4 backdrop-blur-[2px]">
+    <div className="fixed inset-0 z-50 flex items-center justify-center overflow-x-hidden overflow-y-auto bg-[radial-gradient(circle_at_center,rgba(12,12,22,0.68)_0%,rgba(4,4,10,0.9)_100%)] p-3 backdrop-blur-[2px] sm:p-4">
       {/* Brief Full-Screen Tier Flash for Legendary / KUB / SOL */}
       {hasFlash && (
         <div
@@ -158,111 +158,70 @@ export function CatchModal({
       )}
 
       {/* Frameless Floating Pop-Up Hero Container */}
-      <div className={isLegendary || isApex ? 'animate-epic-shake w-full max-w-lg' : 'w-full max-w-lg'}>
-        <div className="animate-catch-pop relative flex flex-col items-center text-center">
-        {/* Floating Tier, 1-in-N Odds & Record Pills */}
-        <div className="relative z-10 mb-2 flex flex-wrap items-center justify-center gap-2">
-          <span
-            className={`inline-flex items-center gap-1 rounded-sm border px-3 py-1 text-xs font-black uppercase tracking-wider shadow-lg ${badgeClass}`}
-          >
-            {(isApex || isLegendary || isEpic || isRare) && (
-              <Sparkles className="h-3.5 w-3.5" />
-            )}
-            {tierLabel}
-          </span>
-
-          <span className="inline-flex items-center rounded-sm border border-white/25 bg-black/75 px-3 py-1 font-mono text-xs font-black tracking-tight text-amber-200 shadow-lg">
-            {formatOdds(fish.displayOdds)}
-          </span>
-
-          {fish.wasBonusRoll && fish.tier !== 'common' && (
-            <span className="inline-flex items-center gap-1 rounded-sm border border-cyan-300 bg-cyan-900/90 px-2.5 py-1 text-xs font-black text-cyan-100 shadow-lg">
-              <Star className="h-3.5 w-3.5 text-cyan-300" />
-              BONUS ROLL
-            </span>
-          )}
-
-          {isShiny && (
-            <span className="inline-flex items-center gap-1 rounded-sm border border-amber-200 bg-gradient-to-r from-amber-500 via-yellow-300 to-amber-500 px-2.5 py-1 text-xs font-black text-[#3b1e0a] shadow-[0_0_16px_rgba(255,215,0,0.7)]">
-              <Sparkles className="h-3.5 w-3.5" />
-              SHINY · x{SHINY_BALANCE.goldMultiplier}
-            </span>
-          )}
-
-          {isNewSpecies && (
-            <span className="inline-flex items-center gap-1 rounded-sm border border-amber-300 bg-amber-600 px-2.5 py-1 text-xs font-black text-white shadow-lg">
-              <Trophy className="h-3.5 w-3.5" />
-              พันธุ์ใหม่!
-            </span>
-          )}
-
-          {!isNewSpecies && isNewRecordWeight && (
-            <span className="inline-flex items-center gap-1 rounded-sm border border-cyan-300 bg-cyan-700 px-2.5 py-1 text-xs font-black text-white shadow-lg">
-              NEW RECORD!
-            </span>
-          )}
-        </div>
-
-        {/* Centered Fish + Sunburst God-Rays, Glow Aura, Shockwave Rings & Sparkles */}
-        <div className="relative my-3 flex h-40 w-64 items-center justify-center sm:h-48 sm:w-80">
-          <div className="pointer-events-none absolute top-1/2 left-1/2 -z-10 h-[360px] w-[360px] -translate-x-1/2 -translate-y-1/2 sm:h-[440px] sm:w-[440px]">
-            <div
-              className="absolute inset-0 rounded-full"
-              style={{ background: coreGlowColor }}
-            />
-
-            {hasRays && (
+      <div
+        className={`${isLegendary || isApex ? 'animate-epic-shake ' : ''}my-auto w-full max-w-lg [@media(max-height:540px)_and_(min-width:540px)]:max-w-2xl`}
+      >
+        <div className="animate-catch-pop relative flex flex-col items-center text-center [@media(max-height:540px)_and_(min-width:540px)]:flex-row [@media(max-height:540px)_and_(min-width:540px)]:items-center [@media(max-height:540px)_and_(min-width:540px)]:justify-center [@media(max-height:540px)_and_(min-width:540px)]:gap-6 [@media(max-height:540px)_and_(min-width:540px)]:text-left">
+          {/* Centered Fish + Sunburst God-Rays, Glow Aura, Shockwave Rings & Sparkles */}
+          <div className="order-2 relative my-3 flex h-40 w-64 shrink-0 items-center justify-center sm:h-48 sm:w-80 [@media(max-height:540px)]:my-1 [@media(max-height:540px)]:h-32 [@media(max-height:540px)]:w-48 [@media(max-height:540px)_and_(min-width:540px)]:order-1">
+            <div className="pointer-events-none absolute top-1/2 left-1/2 -z-10 h-[360px] w-[360px] -translate-x-1/2 -translate-y-1/2 sm:h-[440px] sm:w-[440px] [@media(max-height:540px)]:h-[260px] [@media(max-height:540px)]:w-[260px]">
               <div
-                className="animate-spin-slow absolute inset-2 rounded-full opacity-90"
-                style={{
-                  background: primaryRaysGradient,
-                  maskImage: 'radial-gradient(circle, black 20%, transparent 70%)',
-                  WebkitMaskImage: 'radial-gradient(circle, black 20%, transparent 70%)',
-                }}
+                className="absolute inset-0 rounded-full"
+                style={{ background: coreGlowColor }}
               />
-            )}
 
-            {hasDoubleRays && (
-              <div
-                className="animate-spin-reverse absolute inset-6 rounded-full opacity-85"
-                style={{
-                  background: secondaryRaysGradient,
-                  maskImage: 'radial-gradient(circle, black 15%, transparent 68%)',
-                  WebkitMaskImage: 'radial-gradient(circle, black 15%, transparent 68%)',
-                }}
-              />
-            )}
-
-            {hasRays && (
-              <div
-                className={`animate-shockwave absolute top-1/2 left-1/2 h-44 w-44 -translate-x-1/2 -translate-y-1/2 rounded-full border-4 ${shockRingBorder}`}
-              />
-            )}
-
-            {(isLegendary || isApex) && (
-              <div
-                className={`animate-shockwave absolute top-1/2 left-1/2 h-44 w-44 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 ${shockRingBorder}`}
-                style={{ animationDelay: '0.24s' }}
-              />
-            )}
-
-            {sparkleCount > 0 &&
-              SPARKLES.slice(0, sparkleCount).map((sp) => (
-                <span
-                  key={sp.id}
-                  className="animate-sparkle-rise absolute rotate-45"
+              {hasRays && (
+                <div
+                  className="animate-spin-slow absolute inset-2 rounded-full opacity-90"
                   style={{
-                    left: `${sp.leftPct}%`,
-                    bottom: `${sp.bottomPct}%`,
-                    width: `${sp.sizePx}px`,
-                    height: `${sp.sizePx}px`,
-                    animationDelay: `${sp.delaySec}s`,
-                    backgroundColor: sparkleColors[sp.id % sparkleColors.length],
-                    boxShadow: `0 0 10px ${sparkleColors[sp.id % sparkleColors.length]}`,
+                    background: primaryRaysGradient,
+                    maskImage: 'radial-gradient(circle, black 20%, transparent 70%)',
+                    WebkitMaskImage: 'radial-gradient(circle, black 20%, transparent 70%)',
                   }}
                 />
-              ))}
-          </div>
+              )}
+
+              {hasDoubleRays && (
+                <div
+                  className="animate-spin-reverse absolute inset-6 rounded-full opacity-85"
+                  style={{
+                    background: secondaryRaysGradient,
+                    maskImage: 'radial-gradient(circle, black 15%, transparent 68%)',
+                    WebkitMaskImage: 'radial-gradient(circle, black 15%, transparent 68%)',
+                  }}
+                />
+              )}
+
+              {hasRays && (
+                <div
+                  className={`animate-shockwave absolute top-1/2 left-1/2 h-44 w-44 -translate-x-1/2 -translate-y-1/2 rounded-full border-4 [@media(max-height:540px)]:h-32 [@media(max-height:540px)]:w-32 ${shockRingBorder}`}
+                />
+              )}
+
+              {(isLegendary || isApex) && (
+                <div
+                  className={`animate-shockwave absolute top-1/2 left-1/2 h-44 w-44 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 [@media(max-height:540px)]:h-32 [@media(max-height:540px)]:w-32 ${shockRingBorder}`}
+                  style={{ animationDelay: '0.24s' }}
+                />
+              )}
+
+              {sparkleCount > 0 &&
+                SPARKLES.slice(0, sparkleCount).map((sp) => (
+                  <span
+                    key={sp.id}
+                    className="animate-sparkle-rise absolute rotate-45"
+                    style={{
+                      left: `${sp.leftPct}%`,
+                      bottom: `${sp.bottomPct}%`,
+                      width: `${sp.sizePx}px`,
+                      height: `${sp.sizePx}px`,
+                      animationDelay: `${sp.delaySec}s`,
+                      backgroundColor: sparkleColors[sp.id % sparkleColors.length],
+                      boxShadow: `0 0 10px ${sparkleColors[sp.id % sparkleColors.length]}`,
+                    }}
+                  />
+                ))}
+            </div>
 
             <div
               className="animate-float-fish relative flex h-full w-full items-center justify-center"
@@ -288,51 +247,99 @@ export function CatchModal({
                   </span>
                 ))}
             </div>
-        </div>
+          </div>
 
-        {/* Floating Name, Weight & Gold Value (No enclosing box!) */}
-        <h2 className={`text-3xl font-black tracking-tight sm:text-4xl ${titleClass}`}>
-          {species.thaiName}
-        </h2>
-        <p className="mt-1 text-xs font-bold text-slate-200/90 drop-shadow-[0_2px_4px_rgba(0,0,0,0.95)] sm:text-sm">
-          {species.englishName} · {zone.name}
-          {fish.depthMeters ? ` · ลึก ${fish.depthMeters}m` : ''}
-        </p>
+          {/* Info + Floating Action Buttons Column */}
+          <div className="order-1 contents [@media(max-height:540px)_and_(min-width:540px)]:order-2 [@media(max-height:540px)_and_(min-width:540px)]:flex [@media(max-height:540px)_and_(min-width:540px)]:min-w-0 [@media(max-height:540px)_and_(min-width:540px)]:flex-1 [@media(max-height:540px)_and_(min-width:540px)]:flex-col [@media(max-height:540px)_and_(min-width:540px)]:items-start">
+            {/* Floating Tier, 1-in-N Odds & Record Pills */}
+            <div className="order-1 relative z-10 mb-2 flex flex-wrap items-center justify-center gap-1.5 sm:gap-2 [@media(max-height:540px)]:mb-1 [@media(max-height:540px)_and_(min-width:540px)]:justify-start">
+              <span
+                className={`inline-flex items-center gap-1 rounded-sm border px-2.5 py-0.5 text-xs font-black uppercase tracking-wider shadow-lg sm:px-3 sm:py-1 ${badgeClass}`}
+              >
+                {(isApex || isLegendary || isEpic || isRare) && (
+                  <Sparkles className="h-3.5 w-3.5" />
+                )}
+                {tierLabel}
+              </span>
 
-        <div className="mt-3 flex items-center justify-center gap-2.5">
-          <span className="rounded-sm border border-white/20 bg-black/55 px-3 py-1 font-mono text-sm font-black text-white backdrop-blur-xs">
-            {fish.weightKg.toFixed(2)} kg
-          </span>
-          <span
-            className={`rounded-sm border px-3 py-1 font-mono text-sm font-black backdrop-blur-xs ${
-              isShiny
-                ? 'border-yellow-300 bg-amber-950/75 text-yellow-200 shadow-[0_0_14px_rgba(255,215,0,0.45)]'
-                : 'border-amber-400/40 bg-black/55 text-amber-300'
-            }`}
-          >
-            +{fish.sellGold.toLocaleString()} Gold{isShiny ? ` · x${SHINY_BALANCE.goldMultiplier}` : ''}
-          </span>
-        </div>
+              <span className="inline-flex items-center rounded-sm border border-white/25 bg-black/75 px-2.5 py-0.5 font-mono text-xs font-black tracking-tight text-amber-200 shadow-lg sm:px-3 sm:py-1">
+                {formatOdds(fish.displayOdds)}
+              </span>
 
-        {/* Floating Action Buttons */}
-        <div className="mt-5 flex w-full max-w-xs items-center justify-center gap-3">
-          <button
-            type="button"
-            onClick={() => onKeepInBag(fish)}
-            className="sdv-btn sdv-btn-wood flex flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-sm px-3 py-2.5 text-xs font-extrabold sm:text-sm"
-          >
-            <Backpack className="h-4 w-4 text-[#fde68a]" />
-            เก็บใส่กระเป๋า
-          </button>
-          <button
-            type="button"
-            onClick={() => onSellNow(fish)}
-            className="sdv-btn sdv-btn-gold flex flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-sm px-3 py-2.5 text-xs font-black sm:text-sm"
-          >
-            <img src={UI_ASSETS.coinIcon} alt="" className="h-4 w-4 object-contain" />
-            ขาย (+{fish.sellGold}G)
-          </button>
-        </div>
+              {fish.wasBonusRoll && fish.tier !== 'common' && (
+                <span className="inline-flex items-center gap-1 rounded-sm border border-cyan-300 bg-cyan-900/90 px-2 py-0.5 text-xs font-black text-cyan-100 shadow-lg sm:px-2.5 sm:py-1">
+                  <Star className="h-3.5 w-3.5 text-cyan-300" />
+                  BONUS ROLL
+                </span>
+              )}
+
+              {isShiny && (
+                <span className="inline-flex items-center gap-1 rounded-sm border border-amber-200 bg-gradient-to-r from-amber-500 via-yellow-300 to-amber-50 px-2 py-0.5 text-xs font-black text-[#3b1e0a] shadow-[0_0_16px_rgba(255,215,0,0.7)] sm:px-2.5 sm:py-1">
+                  <Sparkles className="h-3.5 w-3.5" />
+                  SHINY · x{SHINY_BALANCE.goldMultiplier}
+                </span>
+              )}
+
+              {isNewSpecies && (
+                <span className="inline-flex items-center gap-1 rounded-sm border border-amber-300 bg-amber-600 px-2 py-0.5 text-xs font-black text-white shadow-lg sm:px-2.5 sm:py-1">
+                  <Trophy className="h-3.5 w-3.5" />
+                  พันธุ์ใหม่!
+                </span>
+              )}
+
+              {!isNewSpecies && isNewRecordWeight && (
+                <span className="inline-flex items-center gap-1 rounded-sm border border-cyan-300 bg-cyan-700 px-2 py-0.5 text-xs font-black text-white shadow-lg sm:px-2.5 sm:py-1">
+                  NEW RECORD!
+                </span>
+              )}
+            </div>
+
+            {/* Floating Name, Weight & Gold Value */}
+            <h2
+              className={`order-3 text-3xl font-black tracking-tight sm:text-4xl [@media(max-height:540px)]:text-2xl ${titleClass}`}
+            >
+              {species.thaiName}
+            </h2>
+            <p className="order-4 mt-1 text-xs font-bold text-slate-200/90 drop-shadow-[0_2px_4px_rgba(0,0,0,0.95)] sm:text-sm [@media(max-height:540px)]:mt-0.5 [@media(max-height:540px)]:text-xs">
+              {species.englishName} · {zone.name}
+              {fish.depthMeters ? ` · ลึก ${fish.depthMeters}m` : ''}
+            </p>
+
+            <div className="order-5 mt-3 flex flex-wrap items-center justify-center gap-2 [@media(max-height:540px)]:mt-2 [@media(max-height:540px)_and_(min-width:540px)]:justify-start">
+              <span className="rounded-sm border border-white/20 bg-black/55 px-3 py-1 font-mono text-sm font-black text-white backdrop-blur-xs [@media(max-height:540px)]:px-2.5 [@media(max-height:540px)]:py-0.5 [@media(max-height:540px)]:text-xs">
+                {fish.weightKg.toFixed(2)} kg
+              </span>
+              <span
+                className={`rounded-sm border px-3 py-1 font-mono text-sm font-black backdrop-blur-xs [@media(max-height:540px)]:px-2.5 [@media(max-height:540px)]:py-0.5 [@media(max-height:540px)]:text-xs ${
+                  isShiny
+                    ? 'border-yellow-300 bg-amber-950/75 text-yellow-200 shadow-[0_0_14px_rgba(255,215,0,0.45)]'
+                    : 'border-amber-400/40 bg-black/55 text-amber-300'
+                }`}
+              >
+                +{fish.sellGold.toLocaleString()} Gold{isShiny ? ` · x${SHINY_BALANCE.goldMultiplier}` : ''}
+              </span>
+            </div>
+
+            {/* Floating Action Buttons */}
+            <div className="order-6 mt-5 flex w-full max-w-xs items-center justify-center gap-2.5 sm:gap-3 [@media(max-height:540px)]:mt-3 [@media(max-height:540px)_and_(min-width:540px)]:justify-start">
+              <button
+                type="button"
+                onClick={() => onKeepInBag(fish)}
+                className="sdv-btn sdv-btn-wood flex flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-sm px-3 py-2.5 text-xs font-extrabold sm:text-sm [@media(max-height:540px)]:py-2"
+              >
+                <Backpack className="h-4 w-4 shrink-0 text-[#fde68a]" />
+                <span className="whitespace-nowrap">เก็บใส่กระเป๋า</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => onSellNow(fish)}
+                className="sdv-btn sdv-btn-gold flex flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-sm px-3 py-2.5 text-xs font-black sm:text-sm [@media(max-height:540px)]:py-2"
+              >
+                <img src={UI_ASSETS.coinIcon} alt="" className="h-4 w-4 shrink-0 object-contain" />
+                <span className="whitespace-nowrap">ขาย (+{fish.sellGold}G)</span>
+              </button>
+            </div>
+          </div>
         </div>
       </div>
     </div>
